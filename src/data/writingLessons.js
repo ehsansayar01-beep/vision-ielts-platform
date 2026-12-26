@@ -734,43 +734,43 @@ export const writingLessons = [
   {
     id: "writing-lesson-10",
     number: 10,
-    title: "Part 1 — Comparing Diagrams and Maps",
+    title: "Task 1 — Comparing Maps & Education Vocabulary",
     taskType: "Task 1 Maps & Education Vocab",
     duration: "22 mins",
     part1: {
-      title: "Part 10a: Comparing Diagrams and Maps — Essay Structure",
+      title: "Part 1 (10A): Task 1 — Comparing Diagrams and Maps",
       videoUrl: `${R2_WRITING_BASE}lesson10A.mp4`,
       duration: "5 mins",
       notes: {
-        summary: "When comparing two maps from different time periods, follow a clear 4-paragraph structure that highlights what stayed the same and what changed.",
+        summary: "Task 1 essay comparing diagrams and maps. Follow this clean 4-paragraph layout to highlight both similarities and major changes.",
         diagram: {
-          src: "/writing/lesson-10-kingsley-maps.png", // Local asset or Cloudflare R2 URL
+          src: "/writing/lesson-10-kingsley-maps.png",
           alt: "Maps showing the town of Kingsley in 1950 and the modern day",
           caption: "Figure 10.1 — Kingsley in 1950 vs. Kingsley Today"
         },
         prompt: "The maps below show the town of Kingsley in 1950 and the modern day. Describe the maps, making comparisons where relevant.",
         paragraphs: [
           {
-            label: "Introduction",
-            detail: "Reword the prompt (1 sentence)."
+            label: "INTRO – REWORD",
+            detail: "Paraphrase the map prompt clearly in one sentence."
           },
           {
-            label: "Overall",
+            label: "Overall – 4 key pieces of information",
             detail: "Summarize 4 key pieces of information about the biggest changes and continuities."
           },
           {
-            label: "Body 1",
-            detail: "Similarities — describe features that remained in the same place or stayed mostly unchanged."
+            label: "Body 1 – Similarities",
+            detail: "Describe features that remained in the same location or stayed mostly unchanged."
           },
           {
-            label: "Body 2",
-            detail: "Differences — describe new developments, replacements, and major layout changes."
+            label: "Body 2 – Differences",
+            detail: "Describe new developments, replacements, and major layout changes."
           }
         ]
       }
     },
     part2: {
-      title: "Part 10b: Vocabulary for Education",
+      title: "Part 2 (10B): Education Vocabulary",
       videoUrl: `${R2_WRITING_BASE}lesson10B.mp4`,
       duration: "6 mins",
       notes: {
@@ -841,11 +841,11 @@ export const writingLessons = [
   {
     id: "writing-lesson-11",
     number: 11,
-    title: "Technology Vocabulary & Grammar Structures",
+    title: "Technology Vocabulary & Advanced Grammar Structures",
     taskType: "Task 2 Vocab & Grammar",
     duration: "22 mins",
     part1: {
-      title: "Part 11a: Technology Vocabulary",
+      title: "Part 1 (11A): Technology Vocabulary",
       videoUrl: `${R2_WRITING_BASE}lesson11A.mp4`,
       duration: "6 mins",
       notes: {
@@ -881,23 +881,16 @@ export const writingLessons = [
             def: "Happening online or through a computer rather than in a physical place.",
             ex: "Virtual meetings allow employees to work together without being in the same office."
           }
-        ],
-        referenceLinks: [
-          {
-            label: "IELTS IDP Scoring Reference",
-            url: "https://ielts.idp.com/results/scores/spe",
-            isTruncated: true,
-            note: "Flagged: This reference URL appears truncated and should be verified before publishing."
-          }
         ]
       }
     },
     part2: {
-      title: "Part 11b: Three Easy Grammar Structures to Improve Your Writing",
+      title: "Part 2 (11B): Grammar Structures to Improve Your Writing",
       videoUrl: `${R2_WRITING_BASE}lesson11B.mp4`,
       duration: "6 mins",
       notes: {
-        summary: "Using these clean, practical sentence structures boosts your Grammatical Range and Accuracy without making your writing feel forced or overly complicated.",
+        summary: "Practice using these four high-impact grammar structures on the AI essay prompt below to boost your Grammatical Range and Accuracy.",
+        prompt: "AI is popular in some circles but others highly criticize it. Discuss both the advantages and disadvantages of AI and give your opinion on which side is more significant. You must write at least 250 words.",
         grammarStructures: [
           {
             pattern: "Not only… but it also…",
@@ -907,7 +900,7 @@ export const writingLessons = [
           {
             pattern: "The more… the more…",
             usage: "Show a clear cause-and-effect relationship.",
-            example: "The more people rely on AI, the more they lose their own critical-thinking skills."
+            example: "The more people rely on AI, the more they lose their own critical thinking skills."
           },
           {
             pattern: "What makes… particularly… is…",
@@ -927,21 +920,21 @@ export const writingLessons = [
       minWords: 250,
       instructions: [
         "Write a 4-paragraph essay discussing both the advantages and disadvantages of artificial intelligence and state which side is more significant.",
-        "Include at least 3 technology vocabulary words from Part 11a and at least 2 grammar structures from Part 11b.",
+        "Include at least 3 technology vocabulary words from Part 1 (11A) and at least 2 grammar structures from Part 2 (11B).",
         "Write at least 250 words."
       ],
-      prompt: "AI is popular in some circles, but others highly criticize it. Discuss both the advantages and disadvantages of AI and give your opinion on which side is more significant. You must write at least 250 words."
+      prompt: "AI is popular in some circles but others highly criticize it. Discuss both the advantages and disadvantages of AI and give your opinion on which side is more significant. You must write at least 250 words."
     }
   },
   {
     id: "writing-lesson-12",
     number: 12,
-    title: "Final Review & Practice Exam",
+    title: "Full Course Review & Final Practice",
     taskType: "Final Review & Exam",
     isExam: true,
     duration: "60 mins Practice Exam",
     part1: {
-      title: "Part 12a: Review of Structure (Task 1) & Key Vocabulary",
+      title: "Part 1 (12A): Task 1 Review",
       videoUrl: `${R2_WRITING_BASE}lesson12A.mp4`,
       duration: "6 mins",
       notes: {
@@ -981,33 +974,33 @@ export const writingLessons = [
       }
     },
     part2: {
-      title: "Part 12b: Review of Structure (Task 2)",
+      title: "Part 2 (12B): Task 2 Review",
       videoUrl: `${R2_WRITING_BASE}lesson12B.mp4`,
       duration: "5 mins",
       notes: {
-        summary: "Review the complete 4-paragraph Task 2 essay structure before writing Part 2 of your Practice Exam.",
+        summary: "Review the complete 4-paragraph Task 2 essay structure before writing Part 2 of your final practice.",
         paragraphs: [
           {
             label: "Introduction",
-            detail: "Background sentence + Reword question + Give your opinion."
+            detail: "Background sentence, Reword question, GIVE YOUR OPINION."
           },
           {
             label: "Body 1",
-            detail: "On the one hand… (P, E, P, E — Point 1, Example 1, Point 2, Example 2)."
+            detail: "On the one hand… (P, E, P, E)."
           },
           {
             label: "Body 2",
-            detail: "On the other hand… (P, E, P, E — Point 1, Example 1, Point 2, Example 2)."
+            detail: "On the other hand… (P, E, P, E)."
           },
           {
             label: "Conclusion",
-            detail: "Repeat your opinion clearly in fresh words."
+            detail: "Repeat your opinion."
           }
         ]
       }
     },
     exercise: {
-      title: "Practice Exam — Full IELTS Writing Simulation",
+      title: "Final Practice — Part 1 & Part 2",
       minWords: 400,
       instructions: [
         "Complete both Part 1 (20 minutes, minimum 150 words) and Part 2 (40 minutes, minimum 250 words) below.",
@@ -1022,7 +1015,7 @@ export const writingLessons = [
           minWords: 150,
           timing: "20 minutes",
           diagram: {
-            src: "/writing/lesson-12-city-temperatures.png", // Local asset or Cloudflare R2 URL
+            src: "/writing/lesson-12-temperature-graph.png",
             alt: "Line graph showing Average Monthly Temperatures in Three Cities (°C), 2024 for London, New York, and Sydney",
             caption: "Average Monthly Temperatures in Three Cities (°C), 2024 — London, New York, Sydney"
           },
