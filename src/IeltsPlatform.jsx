@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { writingLessons } from "./data/writingLessons.js";
 
 const R2_SPEAKING_BASE = "https://pub-b36bd5f5a4464dbd8c376f9d3f06ea80.r2.dev/speaking/";
 
@@ -1244,9 +1245,12 @@ function VideoPlayer({ url, title }) {
         <div className="w-12 h-12 rounded-full bg-indigo-600/20 text-indigo-400 flex items-center justify-center text-xl mb-3">
           ▶
         </div>
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300 bg-indigo-500/20 px-2.5 py-0.5 rounded-full mb-2">
+          Video Coming Soon
+        </span>
         <p className="text-sm font-semibold text-white">{title || "Lesson Video"}</p>
         <p className="text-xs text-slate-400 mt-1 max-w-sm">
-          Video upload pending — paste the Cloudflare R2 filename or embed link into this lesson's <code className="text-indigo-300">videoUrl</code> field.
+          This lesson video will appear here once uploaded. You can study the notes and practice exercise below right now.
         </p>
       </div>
     );
@@ -1284,11 +1288,93 @@ function VideoPlayer({ url, title }) {
   );
 }
 
+function DiagramImage({ diagram }) {
+  const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [diagram && diagram.src]);
+
+  if (!diagram || !diagram.src) return null;
+
+  return (
+    <div className="bg-gray-50 border border-gray-200/80 rounded-2xl p-4 space-y-2.5">
+      {hasError ? (
+        <div className="bg-white border border-dashed border-gray-300 rounded-xl p-8 text-center space-y-1.5">
+          <div className="w-10 h-10 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto text-sm font-bold">
+            IMG
+          </div>
+          <p className="text-sm font-semibold text-slate-800">
+            {diagram.caption || "Diagram Image Placeholder"}
+          </p>
+          <p className="text-xs text-slate-400">
+            Expected image path: <code className="bg-gray-100 px-1.5 py-0.5 rounded text-slate-600">{diagram.src}</code>
+          </p>
+        </div>
+      ) : (
+        <div className="bg-white border border-gray-200/70 rounded-xl p-3 flex items-center justify-center">
+          <img
+            src={diagram.src}
+            alt={diagram.alt || "IELTS Task 1 diagram"}
+            onError={() => setHasError(true)}
+            className="w-full max-h-[420px] object-contain rounded-lg"
+          />
+        </div>
+      )}
+      {diagram.caption && (
+        <p className="text-xs text-slate-500 text-center font-medium">
+          {diagram.caption}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function readLocalStorage(key, fallback) {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return fallback;
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (err) {
+    return fallback;
+  }
+}
+
+function writeLocalStorage(key, value) {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    }
+  } catch (err) {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+function countWords(text) {
+  if (!text || typeof text !== "string") return 0;
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
 export default function IeltsPlatform() {
+  const [activeCourse, setActiveCourse] = useState(() =>
+    readLocalStorage("ielts_active_course_v1", "speaking")
+  );
   const [activeLessonIndex, setActiveLessonIndex] = useState(0);
-  const [completedLessons, setCompletedLessons] = useState({});
+  const [activeWritingIndex, setActiveWritingIndex] = useState(0);
+  const [completedLessons, setCompletedLessons] = useState(() =>
+    readLocalStorage("ielts_speaking_completed_v1", {})
+  );
+  const [completedWritingLessons, setCompletedWritingLessons] = useState(() =>
+    readLocalStorage("ielts_writing_completed_v1", {})
+  );
+  const [writingDrafts, setWritingDrafts] = useState(() =>
+    readLocalStorage("ielts_writing_drafts_v1", {})
+  );
   const [submittedRecordings, setSubmittedRecordings] = useState({});
   const [activeVideoTab, setActiveVideoTab] = useState("part1");
+  const [activeWritingTab, setActiveWritingTab] = useState("part1");
   const [prepTimer, setPrepTimer] = useState(60);
   const [prepTimerRunning, setPrepTimerRunning] = useState(false);
   const [speechTimer, setSpeechTimer] = useState(120);
@@ -1310,7 +1396,29 @@ export default function IeltsPlatform() {
   const studentNotesRef = useRef("");
 
   const currentLesson = lessonsData[activeLessonIndex] || lessonsData[0];
+  const currentWritingLesson = writingLessons[activeWritingIndex] || writingLessons[0];
   const isExam = currentLesson.type === "exam";
+  const isWritingCourse = activeCourse === "writing";
+
+  useEffect(() => {
+    writeLocalStorage("ielts_active_course_v1", activeCourse);
+  }, [activeCourse]);
+
+  useEffect(() => {
+    writeLocalStorage("ielts_speaking_completed_v1", completedLessons);
+  }, [completedLessons]);
+
+  useEffect(() => {
+    writeLocalStorage("ielts_writing_completed_v1", completedWritingLessons);
+  }, [completedWritingLessons]);
+
+  useEffect(() => {
+    writeLocalStorage("ielts_writing_drafts_v1", writingDrafts);
+  }, [writingDrafts]);
+
+  useEffect(() => {
+    setActiveWritingTab("part1");
+  }, [activeWritingIndex]);
 
   useEffect(() => {
     recordedAudioRef.current = recordedAudio;
@@ -1585,8 +1693,32 @@ export default function IeltsPlatform() {
     setCompletedLessons((prev) => ({ ...prev, [lessonId]: !prev[lessonId] }));
   };
 
-  const completedCount = Object.values(completedLessons).filter(Boolean).length;
-  const progressPercent = Math.round((completedCount / lessonsData.length) * 100);
+  const toggleWritingCompleted = (lessonId) => {
+    setCompletedWritingLessons((prev) => ({ ...prev, [lessonId]: !prev[lessonId] }));
+  };
+
+  const handleWritingDraftChange = (lessonId, value) => {
+    setWritingDrafts((prev) => ({ ...prev, [lessonId]: value }));
+  };
+
+  const handleSwitchCourse = (course) => {
+    if (course === activeCourse) return;
+    if (isRecording) {
+      stopRecording();
+    }
+    setDropdownOpen(false);
+    setActiveCourse(course);
+  };
+
+  const speakingCompletedCount = Object.values(completedLessons).filter(Boolean).length;
+  const writingCompletedCount = Object.values(completedWritingLessons).filter(Boolean).length;
+
+  const activeLessonList = isWritingCourse ? writingLessons : lessonsData;
+  const activeIdx = isWritingCourse ? activeWritingIndex : activeLessonIndex;
+  const activeHeaderLesson = isWritingCourse ? currentWritingLesson : currentLesson;
+  const completedCount = isWritingCourse ? writingCompletedCount : speakingCompletedCount;
+  const totalLessonCount = activeLessonList.length;
+  const progressPercent = Math.round((completedCount / totalLessonCount) * 100);
 
   const formatTime = (totalSeconds) => {
     const mins = Math.floor(totalSeconds / 60);
@@ -1595,11 +1727,395 @@ export default function IeltsPlatform() {
   };
 
   const selectLesson = (idx) => {
-    setActiveLessonIndex(idx);
+    if (isWritingCourse) {
+      setActiveWritingIndex(idx);
+    } else {
+      setActiveLessonIndex(idx);
+    }
     setDropdownOpen(false);
   };
 
   const padNum = (n) => (n < 10 ? `0${n}` : `${n}`);
+
+  const renderWritingNotes = (notes) => {
+    if (!notes) return null;
+    return (
+      <div className="space-y-5">
+        {notes.summary && (
+          <p className="text-sm text-slate-600 leading-relaxed">{notes.summary}</p>
+        )}
+
+        {notes.diagram && <DiagramImage diagram={notes.diagram} />}
+
+        {notes.prompt && (
+          <div className="bg-indigo-50/50 border border-indigo-200/70 rounded-xl p-4 space-y-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600 block">
+              Task Prompt
+            </span>
+            <p className="text-sm font-medium text-slate-900 leading-relaxed">
+              "{notes.prompt}"
+            </p>
+          </div>
+        )}
+
+        {notes.breakdown && (
+          <div className="space-y-2.5">
+            {notes.breakdown.map((item, idx) => (
+              <div
+                key={idx}
+                className="flex flex-col sm:flex-row justify-between sm:items-center gap-2 bg-gray-50 border border-gray-200/70 rounded-xl px-4 py-3.5 text-sm"
+              >
+                <div>
+                  <span className="font-semibold text-slate-900 block">{item.section}</span>
+                  <span className="text-slate-600 text-xs leading-relaxed block mt-0.5">{item.focus}</span>
+                </div>
+                <span className="font-mono font-medium text-indigo-700 bg-white border border-indigo-200/70 px-3 py-1 rounded-lg text-xs shrink-0 self-start sm:self-auto">
+                  {item.timing}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {notes.totalTiming && (
+          <div className="bg-slate-50 border border-gray-200 rounded-xl px-4 py-2.5 text-center text-xs sm:text-sm text-slate-600 font-medium">
+            {notes.totalTiming}
+          </div>
+        )}
+
+        {notes.structureSteps && (
+          <div className="space-y-2">
+            {notes.structureSteps.map((s, idx) => (
+              <div key={idx} className="bg-gray-50 border border-gray-200/70 rounded-xl p-4 space-y-1">
+                <span className="text-sm font-semibold text-slate-900 block">{s.step}</span>
+                <p className="text-xs text-slate-600 leading-relaxed">{s.detail}</p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {notes.paragraphs && (
+          <div className="space-y-2.5">
+            {notes.paragraphs.map((p, idx) => (
+              <div key={idx} className="bg-gray-50 border border-gray-200/70 rounded-xl p-4 flex items-start gap-3">
+                <span className="w-6 h-6 rounded-full bg-indigo-50 border border-indigo-200/70 text-indigo-600 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                  {idx + 1}
+                </span>
+                <div className="space-y-1">
+                  <span className="text-sm font-semibold text-slate-900 block">{p.label}</span>
+                  <p className="text-xs text-slate-600 leading-relaxed">{p.detail}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {notes.sampleIntro && (
+          <div className="bg-gray-50 border border-gray-200/80 rounded-2xl p-5 space-y-3">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600 block">
+              Model Introduction Example
+            </span>
+            <div className="bg-white border border-gray-200/70 rounded-xl p-3.5 space-y-1">
+              <span className="text-[11px] font-semibold text-slate-500 block">Prompt:</span>
+              <p className="text-xs text-slate-700 italic leading-relaxed">"{notes.sampleIntro.prompt}"</p>
+            </div>
+            <div className="bg-white border-l-4 border-indigo-600 border border-gray-200/70 rounded-r-xl p-4 space-y-1">
+              <span className="text-[11px] font-semibold text-indigo-600 block">Sample 3-Sentence Introduction:</span>
+              <p className="text-sm text-slate-800 leading-relaxed">"{notes.sampleIntro.sample}"</p>
+            </div>
+          </div>
+        )}
+
+        {notes.examples && (
+          <div className="space-y-2">
+            <span className="text-sm font-semibold text-slate-800 block">How to Read the Data</span>
+            <ul className="space-y-2">
+              {notes.examples.map((ex, idx) => (
+                <li
+                  key={idx}
+                  className="text-sm text-slate-600 bg-gray-50 border border-gray-200/70 rounded-xl px-4 py-3 flex items-start gap-2.5"
+                >
+                  <span className="text-indigo-600 font-bold mt-0.5">•</span>
+                  <span>{ex}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {notes.synonyms && (
+          <div className="overflow-hidden border border-gray-200/80 rounded-xl">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-gray-50 border-b border-gray-200">
+                  <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider w-1/3">
+                    Common Phrase
+                  </th>
+                  <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                    High-Scoring Synonyms
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 bg-white">
+                {notes.synonyms.map((row, idx) => (
+                  <tr key={idx} className="hover:bg-gray-50/60 transition">
+                    <td className="px-4 py-3 text-sm font-semibold text-slate-900 align-top">
+                      {row.word}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {row.alternatives.map((alt, aIdx) => (
+                          <span
+                            key={aIdx}
+                            className="text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200/60 px-2.5 py-1 rounded-lg"
+                          >
+                            {alt}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {notes.trendVocabulary && (
+          <div className="space-y-2.5">
+            <span className="text-sm font-semibold text-slate-800 block">
+              Key Trend Vocabulary
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {notes.trendVocabulary.map((group, idx) => (
+                <div key={idx} className="bg-gray-50 border border-gray-200/70 rounded-xl p-4 space-y-2.5">
+                  <span className="text-xs font-semibold text-slate-900 block">{group.category}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {group.words.map((w, wIdx) => (
+                      <span
+                        key={wIdx}
+                        className="text-xs text-slate-700 bg-white border border-gray-200 px-2.5 py-1 rounded-lg font-medium"
+                      >
+                        {w}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {notes.comparisonExamples && (
+          <div className="space-y-3">
+            <span className="text-sm font-semibold text-slate-800 block">
+              Using "Respectively" and "Compared to"
+            </span>
+            {notes.comparisonExamples.map((item, idx) => (
+              <div key={idx} className="bg-gray-50 border border-gray-200/70 rounded-xl p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-2.5 py-0.5 rounded-md uppercase tracking-wider">
+                    {item.phrase}
+                  </span>
+                  <span className="text-xs text-slate-500">{item.explanation}</span>
+                </div>
+                <div className="space-y-1.5">
+                  {item.sentences.map((s, sIdx) => (
+                    <div
+                      key={sIdx}
+                      className="bg-white border border-gray-200/80 rounded-lg px-3.5 py-2.5 text-xs text-slate-700 italic leading-relaxed"
+                    >
+                      {s}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {notes.passiveVoicePairs && (
+          <div className="space-y-3">
+            <span className="text-sm font-semibold text-slate-800 block">
+              Active Voice → Passive Voice Transformations
+            </span>
+            {notes.passiveVoicePairs.map((pair, idx) => (
+              <div
+                key={idx}
+                className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-gray-50 border border-gray-200/70 rounded-xl p-4"
+              >
+                <div className="bg-white border border-gray-200/80 rounded-lg p-3 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Active
+                  </span>
+                  <p className="text-xs text-slate-700">{pair.active}</p>
+                </div>
+                <div className="bg-indigo-50/50 border border-indigo-200/70 rounded-lg p-3 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 block">
+                    Passive (Preferred)
+                  </span>
+                  <p className="text-xs font-medium text-slate-900">{pair.passive}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {notes.modelEssay && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-slate-900">Full Model Answer</span>
+              <span className="text-[11px] font-medium text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-full">
+                Model Essay
+              </span>
+            </div>
+            <div className="space-y-3">
+              {notes.modelEssay.map((part, idx) => (
+                <div
+                  key={idx}
+                  className="bg-gray-50 border border-gray-200/80 rounded-xl p-4 space-y-1.5"
+                >
+                  <span className="text-xs font-semibold text-indigo-600 block">
+                    {part.section}
+                  </span>
+                  <p className="text-sm text-slate-700 leading-relaxed">{part.text}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {notes.synonymHighlights && (
+          <div className="bg-slate-50 border border-gray-200/80 rounded-xl p-4 space-y-2">
+            <span className="text-xs font-semibold text-slate-700 block">
+              Note Use of Synonyms
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {notes.synonymHighlights.map((sh, idx) => (
+                <span
+                  key={idx}
+                  className="text-xs font-medium text-slate-700 bg-white border border-gray-200 px-3 py-1 rounded-lg"
+                >
+                  {sh}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {notes.markingCriteria && (
+          <div className="space-y-2.5">
+            <span className="text-sm font-semibold text-slate-800 block">
+              What You Will Be Marked On
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {notes.markingCriteria.map((mc, idx) => (
+                <div key={idx} className="bg-gray-50 border border-gray-200/70 rounded-xl p-4 space-y-1">
+                  <span className="text-xs font-bold text-indigo-700 block">{mc.criterion}</span>
+                  <p className="text-xs text-slate-600 leading-relaxed">{mc.detail}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {notes.idiomsList && (
+          <div className="space-y-2.5">
+            <span className="text-sm font-semibold text-slate-800 block">
+              6 Useful Idioms for IELTS Writing
+            </span>
+            {notes.idiomsList.map((item, idx) => (
+              <div key={idx} className="bg-gray-50 border border-gray-200/70 rounded-xl p-4 space-y-1.5">
+                <span className="text-sm font-semibold text-slate-900 block">{item.idiom}</span>
+                <p className="text-xs text-slate-600 leading-relaxed">{item.meaning}</p>
+                <div className="bg-white p-3 rounded-lg border border-gray-200/80 text-xs text-slate-700 italic">
+                  "{item.example}"
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {notes.vocabList && (
+          <div className="space-y-2.5">
+            <span className="text-sm font-semibold text-slate-800 block">
+              Vocabulary
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {notes.vocabList.map((v, idx) => (
+                <div key={idx} className="bg-gray-50 border border-gray-200/70 rounded-xl p-4 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-slate-900">{v.term}</span>
+                    <span className="text-[10px] text-slate-400 font-mono bg-white border border-gray-200 px-2 py-0.5 rounded shrink-0">
+                      Vocab
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">{v.def}</p>
+                  {v.ex && (
+                    <p className="text-xs text-slate-500 italic bg-white p-2.5 rounded-lg border border-gray-200/70">
+                      "{v.ex}"
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {notes.grammarStructures && (
+          <div className="space-y-2.5">
+            <span className="text-sm font-semibold text-slate-800 block">
+              Grammar Structures
+            </span>
+            <div className="space-y-3">
+              {notes.grammarStructures.map((gs, idx) => (
+                <div key={idx} className="bg-gray-50 border border-gray-200/70 rounded-xl p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-3 py-1 rounded-lg">
+                      {gs.pattern}
+                    </span>
+                    {gs.usage && (
+                      <span className="text-xs text-slate-500">{gs.usage}</span>
+                    )}
+                  </div>
+                  <div className="bg-white p-3 rounded-lg border border-gray-200/80 text-xs text-slate-700 italic leading-relaxed">
+                    "{gs.example}"
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {notes.referenceLinks && (
+          <div className="space-y-2.5">
+            <span className="text-sm font-semibold text-slate-800 block">
+              Reference Links
+            </span>
+            {notes.referenceLinks.map((ref, idx) => (
+              <div
+                key={idx}
+                className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-4 space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-900">{ref.label}</span>
+                  {ref.isTruncated && (
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-800 bg-amber-100 border border-amber-300/70 px-2 py-0.5 rounded-full">
+                      Truncated URL — Verify Before Publishing
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs font-mono text-indigo-700 break-all">{ref.url}</p>
+                {ref.note && (
+                  <p className="text-xs text-amber-800 leading-relaxed">{ref.note}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const savedSubmission = submittedRecordings[currentLesson.id];
   const hasSubmittedAudio = Boolean(
@@ -1748,20 +2264,48 @@ export default function IeltsPlatform() {
 
       {/* ── TOP HEADER BAR ── */}
       <header className="sticky top-0 z-40 bg-white border-b border-gray-200/80 shadow-sm">
-        <div className="max-w-4xl mx-auto px-5 sm:px-8 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-4xl mx-auto px-4 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
 
-          {/* Brand */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="w-7 h-7 rounded-lg bg-slate-900 text-white text-[10px] font-bold flex items-center justify-center tracking-wider select-none">
-              IE
+          {/* Brand + Course Switcher */}
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-slate-900 text-white text-[10px] font-bold flex items-center justify-center tracking-wider select-none">
+                IE
+              </div>
+              <span className="hidden md:block text-sm font-semibold text-slate-900 tracking-tight">
+                IELTS Masterclass
+              </span>
             </div>
-            <span className="hidden sm:block text-sm font-semibold text-slate-900 tracking-tight">
-              IELTS Speaking Masterclass
-            </span>
+
+            {/* Speaking / Writing Course Switcher */}
+            <div className="flex items-center bg-gray-100 p-1 rounded-xl border border-gray-200/70">
+              <button
+                type="button"
+                onClick={() => handleSwitchCourse("speaking")}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                  !isWritingCourse
+                    ? "bg-white text-indigo-600 shadow-sm"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                Speaking
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchCourse("writing")}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                  isWritingCourse
+                    ? "bg-white text-indigo-600 shadow-sm"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                Writing
+              </button>
+            </div>
           </div>
 
           {/* Lesson Dropdown Trigger */}
-          <div className="relative flex-1 max-w-xs sm:max-w-sm" ref={dropdownRef}>
+          <div className="relative flex-1 min-w-[200px] max-w-xs sm:max-w-sm" ref={dropdownRef}>
             <button
               type="button"
               onClick={() => setDropdownOpen((o) => !o)}
@@ -1769,11 +2313,11 @@ export default function IeltsPlatform() {
             >
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-semibold text-indigo-600 shrink-0">
-                  Lesson {currentLesson.number}
+                  Lesson {activeHeaderLesson.number}
                 </span>
                 <span className="text-slate-300 shrink-0">·</span>
-                <span className="truncate">{currentLesson.title}</span>
-                {currentLesson.type === "exam" && (
+                <span className="truncate">{activeHeaderLesson.title}</span>
+                {(activeHeaderLesson.type === "exam" || activeHeaderLesson.isExam) && (
                   <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded border border-amber-200/70">
                     Exam
                   </span>
@@ -1787,14 +2331,18 @@ export default function IeltsPlatform() {
               <div className="absolute top-full left-0 right-0 mt-1.5 bg-white border border-gray-200 rounded-2xl shadow-xl overflow-hidden z-50">
                 <div className="p-2 border-b border-gray-100">
                   <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-2">
-                    Course Curriculum — 12 Lessons (B1–B2)
+                    {isWritingCourse
+                      ? `IELTS Writing Masterclass — ${writingLessons.length} Lessons`
+                      : `IELTS Speaking Masterclass — ${lessonsData.length} Lessons`}
                   </p>
                 </div>
                 <div className="max-h-[420px] overflow-y-auto p-2 space-y-0.5">
-                  {lessonsData.map((lesson, idx) => {
-                    const isActive = activeLessonIndex === idx;
-                    const isDone = !!completedLessons[lesson.id];
-                    const isExamLesson = lesson.type === "exam";
+                  {activeLessonList.map((lesson, idx) => {
+                    const isActive = activeIdx === idx;
+                    const isDone = isWritingCourse
+                      ? !!completedWritingLessons[lesson.id]
+                      : !!completedLessons[lesson.id];
+                    const isExamLesson = lesson.type === "exam" || !!lesson.isExam;
                     return (
                       <button
                         key={lesson.id}
@@ -1830,7 +2378,11 @@ export default function IeltsPlatform() {
                             )}
                           </div>
                           <p className="text-[10px] text-slate-400 mt-0.5">
-                            {isExamLesson ? "Assessment Simulation" : lesson.duration}
+                            {isExamLesson
+                              ? "Assessment Simulation"
+                              : isWritingCourse
+                              ? `${lesson.taskType} • ${lesson.duration}`
+                              : lesson.duration}
                           </p>
                         </div>
 
@@ -1849,7 +2401,10 @@ export default function IeltsPlatform() {
           {/* Progress */}
           <div className="hidden sm:flex items-center gap-2.5 shrink-0">
             <span className="text-[11px] text-slate-500">
-              <span className="font-semibold text-slate-800">{completedCount}/12</span> done
+              <span className="font-semibold text-slate-800">
+                {completedCount}/{totalLessonCount}
+              </span>{" "}
+              done
             </span>
             <div className="w-20 h-1.5 bg-gray-100 rounded-full overflow-hidden border border-gray-200/60">
               <div
@@ -1864,6 +2419,8 @@ export default function IeltsPlatform() {
       {/* ── MAIN CONTENT (single column, full-width up to max-width) ── */}
       <main className="max-w-4xl mx-auto px-5 sm:px-8 py-8 space-y-6">
 
+        {!isWritingCourse && (
+          <div className="space-y-6">
         {/* Lesson Title Card */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -2596,25 +3153,458 @@ export default function IeltsPlatform() {
           </div>
         )}
 
+          </div>
+        )}
+
+        {/* ═══════════════════════════════════════════════════════ */}
+        {/* WRITING MASTERCLASS VIEW (9 LESSONS) */}
+        {/* ═══════════════════════════════════════════════════════ */}
+        {isWritingCourse && (() => {
+          const draftText = writingDrafts[currentWritingLesson.id] || "";
+          const wordCount = countWords(draftText);
+          const minWords = currentWritingLesson.exercise.minWords;
+          const targetMet = wordCount >= minWords;
+          const isWritingDone = !!completedWritingLessons[currentWritingLesson.id];
+
+          return (
+            <div className="space-y-6">
+              {/* Writing Lesson Header */}
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                    <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-md border border-indigo-200/60">
+                      Lesson {currentWritingLesson.number}
+                    </span>
+                    <span className="text-slate-300">•</span>
+                    <span className="text-[11px] font-medium text-slate-600 bg-gray-100 px-2 py-0.5 rounded-md">
+                      {currentWritingLesson.taskType}
+                    </span>
+                    <span className="text-slate-300">•</span>
+                    <span className="text-[11px] text-slate-400">{currentWritingLesson.duration}</span>
+                  </div>
+                  <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight leading-tight">
+                    Lesson {currentWritingLesson.number}: {currentWritingLesson.title}
+                  </h1>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => toggleWritingCompleted(currentWritingLesson.id)}
+                  className={`shrink-0 text-xs font-medium px-4 py-2 rounded-xl border transition flex items-center gap-1.5 ${
+                    isWritingDone
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-white border-gray-200 text-slate-600 hover:bg-gray-50"
+                  }`}
+                >
+                  {isWritingDone ? "✓ Completed" : "Mark Complete"}
+                </button>
+              </div>
+
+              {/* Writing 3-Tab Bar */}
+              <div className="border-b border-gray-200 overflow-x-auto">
+                <div className="flex gap-6 sm:gap-8 min-w-max">
+                  <button
+                    type="button"
+                    onClick={() => setActiveWritingTab("part1")}
+                    className={`pb-3 text-sm font-medium transition relative ${
+                      activeWritingTab === "part1"
+                        ? "text-indigo-600 font-semibold border-b-2 border-indigo-600 -mb-px"
+                        : "text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    Part 1 — Video &amp; Notes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveWritingTab("part2")}
+                    className={`pb-3 text-sm font-medium transition relative ${
+                      activeWritingTab === "part2"
+                        ? "text-indigo-600 font-semibold border-b-2 border-indigo-600 -mb-px"
+                        : "text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    Part 2 (b) — Video &amp; Notes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveWritingTab("exercise")}
+                    className={`pb-3 text-sm font-medium transition relative ${
+                      activeWritingTab === "exercise"
+                        ? "text-indigo-600 font-semibold border-b-2 border-indigo-600 -mb-px"
+                        : "text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    Exercise
+                  </button>
+                </div>
+              </div>
+
+              {/* ── WRITING PART 1 TAB ── */}
+              {activeWritingTab === "part1" && (
+                <div className="space-y-6">
+                  <VideoPlayer
+                    url={currentWritingLesson.part1.videoUrl}
+                    title={currentWritingLesson.part1.title}
+                  />
+                  <div className="flex justify-between items-center -mt-2 px-1">
+                    <h2 className="text-sm font-semibold text-slate-700">
+                      {currentWritingLesson.part1.title}
+                    </h2>
+                    <span className="text-xs text-slate-400 font-medium">
+                      {currentWritingLesson.part1.duration}
+                    </span>
+                  </div>
+
+                  <div className="bg-white border border-gray-200/80 rounded-2xl p-6 space-y-5">
+                    <h3 className="text-base font-bold text-slate-900 border-b border-gray-100 pb-3">
+                      Part 1 Notes
+                    </h3>
+                    {renderWritingNotes(currentWritingLesson.part1.notes)}
+                  </div>
+                </div>
+              )}
+
+              {/* ── WRITING PART 2 (b) TAB ── */}
+              {activeWritingTab === "part2" && (
+                <div className="space-y-6">
+                  <VideoPlayer
+                    url={currentWritingLesson.part2.videoUrl}
+                    title={currentWritingLesson.part2.title}
+                  />
+                  <div className="flex justify-between items-center -mt-2 px-1">
+                    <h2 className="text-sm font-semibold text-slate-700">
+                      {currentWritingLesson.part2.title}
+                    </h2>
+                    <span className="text-xs text-slate-400 font-medium">
+                      {currentWritingLesson.part2.duration}
+                    </span>
+                  </div>
+
+                  <div className="bg-white border border-gray-200/80 rounded-2xl p-6 space-y-5">
+                    <h3 className="text-base font-bold text-slate-900 border-b border-gray-100 pb-3">
+                      Part 2 ({currentWritingLesson.number}b) Notes
+                    </h3>
+                    {renderWritingNotes(currentWritingLesson.part2.notes)}
+                  </div>
+                </div>
+              )}
+
+              {/* ── WRITING EXERCISE TAB ── */}
+              {activeWritingTab === "exercise" && (
+                <div className="space-y-6">
+                  <div className="bg-white border border-gray-200/80 rounded-2xl p-6 space-y-6">
+                    {/* Exercise Header + Minimum Word Count Badge */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-4">
+                      <h3 className="text-base font-bold text-slate-900">
+                        {currentWritingLesson.exercise.title}
+                      </h3>
+                      <span className="text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-3 py-1 rounded-full">
+                        {currentWritingLesson.exercise.examParts
+                          ? "Part 1: 150+ words • Part 2: 250+ words"
+                          : `Minimum ${minWords} words`}
+                      </span>
+                    </div>
+
+                    {/* Instructions */}
+                    {currentWritingLesson.exercise.instructions && (
+                      <div className="space-y-2">
+                        <span className="text-sm font-semibold text-slate-800 block">
+                          Instructions
+                        </span>
+                        <div className="space-y-2">
+                          {currentWritingLesson.exercise.instructions.map((inst, i) => (
+                            <div
+                              key={i}
+                              className="flex items-start gap-3 text-sm text-slate-600 bg-gray-50 border border-gray-200/60 p-3.5 rounded-xl"
+                            >
+                              <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-[11px] shrink-0 mt-0.5">
+                                {i + 1}
+                              </span>
+                              <span className="leading-relaxed">{inst}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Multi-Part Practice Exam View (Lesson 12) */}
+                    {currentWritingLesson.exercise.examParts ? (
+                      <div className="space-y-6">
+                        {currentWritingLesson.exercise.examParts.map((part) => {
+                          const partDraft = writingDrafts[part.id] || "";
+                          const partWords = countWords(partDraft);
+                          const partMet = partWords >= part.minWords;
+
+                          return (
+                            <div
+                              key={part.id}
+                              className="bg-gray-50 border border-gray-200 rounded-2xl p-5 space-y-4"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200/70 pb-3">
+                                <div className="space-y-0.5">
+                                  <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600 block">
+                                    {part.badge} • {part.timing}
+                                  </span>
+                                  <h4 className="text-sm sm:text-base font-bold text-slate-900">
+                                    {part.title}
+                                  </h4>
+                                </div>
+                                <span className="text-xs font-semibold text-indigo-700 bg-white border border-indigo-200/70 px-3 py-1 rounded-full">
+                                  Minimum {part.minWords} words
+                                </span>
+                              </div>
+
+                              {part.diagram && <DiagramImage diagram={part.diagram} />}
+
+                              <div className="bg-white border border-gray-200/80 rounded-xl p-4">
+                                <p className="text-sm font-semibold text-slate-900 leading-relaxed">
+                                  "{part.prompt}"
+                                </p>
+                              </div>
+
+                              <div className="space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <label
+                                      htmlFor={`writing-box-${part.id}`}
+                                      className="text-xs font-semibold text-slate-800"
+                                    >
+                                      Your Response
+                                    </label>
+                                    <span className="text-[11px] text-slate-400">
+                                      Auto-saved locally
+                                    </span>
+                                  </div>
+                                  <div
+                                    className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full border transition ${
+                                      partMet
+                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                        : "bg-white text-slate-700 border-gray-200"
+                                    }`}
+                                  >
+                                    {partMet && <span>✓</span>}
+                                    <span>
+                                      {partWords} / {part.minWords} words
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <textarea
+                                  id={`writing-box-${part.id}`}
+                                  rows="10"
+                                  value={partDraft}
+                                  onChange={(e) =>
+                                    handleWritingDraftChange(part.id, e.target.value)
+                                  }
+                                  placeholder={`Write your ${part.badge} response here (minimum ${part.minWords} words)...`}
+                                  className="w-full text-sm leading-relaxed p-4 rounded-xl border border-gray-200 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 bg-white resize-y min-h-[200px]"
+                                />
+
+                                <div className="flex items-center justify-between text-xs">
+                                  <button
+                                    type="button"
+                                    disabled={!partDraft}
+                                    onClick={() => handleWritingDraftChange(part.id, "")}
+                                    className="font-medium text-slate-500 hover:text-rose-600 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                                  >
+                                    Clear Draft
+                                  </button>
+                                  <span className="text-slate-400">
+                                    {partMet
+                                      ? "Minimum word count reached."
+                                      : `${part.minWords - partWords} more word${part.minWords - partWords === 1 ? "" : "s"} needed.`}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        <div className="flex flex-col sm:flex-row justify-between items-center gap-3 pt-2 border-t border-gray-100">
+                          <span className="text-xs text-slate-400">
+                            Both Practice Exam drafts are automatically saved in your browser.
+                          </span>
+                          <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                            <button
+                              type="button"
+                              onClick={() => toggleWritingCompleted(currentWritingLesson.id)}
+                              className={`flex-1 sm:flex-none px-4 py-2.5 text-xs font-semibold rounded-xl border transition ${
+                                isWritingDone
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : "bg-white text-slate-700 border-gray-200 hover:bg-gray-50"
+                              }`}
+                            >
+                              {isWritingDone ? "✓ Completed" : "Mark Complete"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled
+                              title="Teacher submission will be connected soon"
+                              className="flex-1 sm:flex-none px-5 py-2.5 text-xs font-semibold rounded-xl bg-gray-100 text-slate-400 border border-gray-200 cursor-not-allowed"
+                            >
+                              Submit to Teacher (Coming Soon)
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-6">
+                        {/* Optional Diagram Image */}
+                        {currentWritingLesson.exercise.diagram && (
+                          <DiagramImage diagram={currentWritingLesson.exercise.diagram} />
+                        )}
+
+                        {/* Prompt Card */}
+                        <div className="bg-gray-50 border border-gray-200 rounded-2xl p-5 space-y-3">
+                          <div className="flex justify-between items-center">
+                            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                              Writing Assignment
+                            </span>
+                            <span className="text-[10px] bg-white text-slate-600 border border-gray-200 px-2.5 py-1 rounded-lg font-medium">
+                              Min {minWords} words
+                            </span>
+                          </div>
+                          {currentWritingLesson.exercise.prompt && (
+                            <p className="text-sm sm:text-base font-bold text-slate-900 leading-relaxed">
+                              "{currentWritingLesson.exercise.prompt}"
+                            </p>
+                          )}
+                          {currentWritingLesson.exercise.prompts && (
+                            <div className="space-y-2">
+                              {currentWritingLesson.exercise.prompts.map((pr, pIdx) => (
+                                <div
+                                  key={pIdx}
+                                  className="text-sm text-slate-800 bg-white border border-gray-200/80 rounded-xl p-3.5 leading-relaxed"
+                                >
+                                  {pr}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Interactive Essay Writing Box */}
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <label
+                                htmlFor={`writing-box-${currentWritingLesson.id}`}
+                                className="text-sm font-semibold text-slate-800"
+                              >
+                                Your Essay Draft
+                              </label>
+                              <span className="text-[11px] text-slate-400">
+                                Auto-saved locally
+                              </span>
+                            </div>
+
+                            {/* Live Word Counter */}
+                            <div
+                              className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full border transition ${
+                                targetMet
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : "bg-gray-50 text-slate-700 border-gray-200"
+                              }`}
+                            >
+                              {targetMet && <span>✓</span>}
+                              <span>
+                                {wordCount} / {minWords} words
+                              </span>
+                            </div>
+                          </div>
+
+                          <textarea
+                            id={`writing-box-${currentWritingLesson.id}`}
+                            rows="12"
+                            value={draftText}
+                            onChange={(e) =>
+                              handleWritingDraftChange(currentWritingLesson.id, e.target.value)
+                            }
+                            placeholder="Start writing your response here... Your draft is automatically saved in your browser."
+                            className="w-full text-sm leading-relaxed p-4 rounded-xl border border-gray-200 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 bg-white resize-y min-h-[240px]"
+                          />
+
+                          <div className="flex flex-col sm:flex-row justify-between items-center gap-3 pt-1">
+                            <div className="flex items-center gap-3">
+                              <button
+                                type="button"
+                                disabled={!draftText}
+                                onClick={() => handleWritingDraftChange(currentWritingLesson.id, "")}
+                                className="text-xs font-medium text-slate-500 hover:text-rose-600 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                              >
+                                Clear Draft
+                              </button>
+                              <span className="text-slate-300">•</span>
+                              <span className="text-xs text-slate-400">
+                                {targetMet
+                                  ? "Minimum word count reached."
+                                  : `${minWords - wordCount} more word${minWords - wordCount === 1 ? "" : "s"} needed to reach the minimum.`}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                              <button
+                                type="button"
+                                onClick={() => toggleWritingCompleted(currentWritingLesson.id)}
+                                className={`flex-1 sm:flex-none px-4 py-2.5 text-xs font-semibold rounded-xl border transition ${
+                                  isWritingDone
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-white text-slate-700 border-gray-200 hover:bg-gray-50"
+                                }`}
+                              >
+                                {isWritingDone ? "✓ Completed" : "Mark Complete"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled
+                                title="Teacher submission will be connected soon"
+                                className="flex-1 sm:flex-none px-5 py-2.5 text-xs font-semibold rounded-xl bg-gray-100 text-slate-400 border border-gray-200 cursor-not-allowed"
+                              >
+                                Submit to Teacher (Coming Soon)
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* ── LESSON NAVIGATOR (Bottom Prev/Next) ── */}
         <div className="flex items-center justify-between pt-4 border-t border-gray-200">
           <button
             type="button"
-            onClick={() => setActiveLessonIndex((i) => Math.max(0, i - 1))}
-            disabled={activeLessonIndex === 0}
+            onClick={() => {
+              if (isWritingCourse) {
+                setActiveWritingIndex((i) => Math.max(0, i - 1));
+              } else {
+                setActiveLessonIndex((i) => Math.max(0, i - 1));
+              }
+            }}
+            disabled={activeIdx === 0}
             className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-600 bg-white border border-gray-200 rounded-xl hover:bg-gray-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
           >
             ← Previous
           </button>
 
           <span className="text-xs text-slate-400 font-medium">
-            Lesson {activeLessonIndex + 1} / {lessonsData.length}
+            {isWritingCourse ? "Writing" : "Speaking"} · Lesson {activeIdx + 1} / {totalLessonCount}
           </span>
 
           <button
             type="button"
-            onClick={() => setActiveLessonIndex((i) => Math.min(lessonsData.length - 1, i + 1))}
-            disabled={activeLessonIndex === lessonsData.length - 1}
+            onClick={() => {
+              if (isWritingCourse) {
+                setActiveWritingIndex((i) => Math.min(writingLessons.length - 1, i + 1));
+              } else {
+                setActiveLessonIndex((i) => Math.min(lessonsData.length - 1, i + 1));
+              }
+            }}
+            disabled={activeIdx === totalLessonCount - 1}
             className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-600 bg-white border border-gray-200 rounded-xl hover:bg-gray-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Next →

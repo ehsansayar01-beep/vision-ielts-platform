@@ -144,6 +144,13 @@ class LiveReloadHandler(http.server.SimpleHTTPRequestHandler):
                 self.wfile.write(encoded)
                 return
 
+        # Mirror Vite's public/ directory serving (e.g., /writing/*.png -> public/writing/*.png)
+        rel_path = clean_path.lstrip('/')
+        if rel_path and not os.path.exists(os.path.join(WATCH_DIR, rel_path)):
+            public_candidate = os.path.join(WATCH_DIR, 'public', rel_path)
+            if os.path.isfile(public_candidate):
+                self.path = '/public/' + rel_path
+
         return super().do_GET()
 
 LiveReloadHandler.extensions_map.update({
