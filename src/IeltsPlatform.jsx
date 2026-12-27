@@ -1556,6 +1556,11 @@ export default function IeltsPlatform() {
     (authUser && authUser.email) ||
     "";
 
+  const hasFullAccess = Boolean(
+    userProfile && (userProfile.has_paid === true || userProfile.role === "teacher")
+  );
+  const isLessonLocked = (lessonNumber) => lessonNumber > 1 && !hasFullAccess;
+
   const formatSubmissionDate = (isoString) => {
     if (!isoString) return "";
     try {
@@ -2816,6 +2821,76 @@ export default function IeltsPlatform() {
     </div>
   );
 
+  const renderLockedLessonCard = (courseName, lessonObj, onBackToLesson1) => (
+    <div className="bg-white border border-gray-200/80 rounded-2xl p-8 sm:p-10 text-center space-y-5 shadow-xs">
+      <div className="w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-200/70 text-indigo-600 flex items-center justify-center mx-auto text-2xl">
+        🔒
+      </div>
+
+      <div className="space-y-2 max-w-md mx-auto">
+        <span className="inline-block text-[10px] font-semibold uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-2.5 py-0.5 rounded-full">
+          {courseName} · Lesson {lessonObj.number}
+        </span>
+        <h2 className="text-xl font-bold text-slate-900">
+          Full Course Access Required
+        </h2>
+        <p className="text-sm text-slate-500 leading-relaxed">
+          Lesson 1 is completely free to preview in both Speaking and Writing. Unlock full course access for Lessons 2–12, all video lessons, and personal teacher feedback.
+        </p>
+      </div>
+
+      {authUser ? (
+        <div className="space-y-4 max-w-md mx-auto">
+          <div className="bg-gray-50 border border-gray-200/80 rounded-xl px-4 py-3 space-y-1">
+            <span className="text-[11px] font-medium text-slate-400 block">
+              Signed in account
+            </span>
+            <p className="text-sm font-semibold text-slate-800 break-all">
+              {authUser.email}
+            </p>
+            <p className="text-xs text-slate-500 pt-1 leading-relaxed">
+              Your account does not have full course access yet. Please contact your instructor or course administrator with this email to activate your access.
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={refreshUserProfile}
+              className="w-full sm:w-auto px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition shadow-sm"
+            >
+              ↺ Refresh Access Status
+            </button>
+            <button
+              type="button"
+              onClick={onBackToLesson1}
+              className="w-full sm:w-auto px-5 py-2.5 bg-white hover:bg-gray-50 border border-gray-200 text-slate-700 text-xs font-semibold rounded-xl transition"
+            >
+              ← Back to Free Lesson 1
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => setAuthModalOpen(true)}
+            className="w-full sm:w-auto px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition shadow-sm"
+          >
+            Sign In / Sign Up
+          </button>
+          <button
+            type="button"
+            onClick={onBackToLesson1}
+            className="w-full sm:w-auto px-5 py-2.5 bg-white hover:bg-gray-50 border border-gray-200 text-slate-700 text-xs font-semibold rounded-xl transition"
+          >
+            ← Back to Free Lesson 1
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-800 font-sans antialiased" dir="ltr">
 
@@ -2901,6 +2976,7 @@ export default function IeltsPlatform() {
                       ? !!completedWritingLessons[lesson.id]
                       : !!completedLessons[lesson.id];
                     const isExamLesson = lesson.type === "exam" || !!lesson.isExam;
+                    const locked = isLessonLocked(lesson.number);
                     return (
                       <button
                         key={lesson.id}
@@ -2912,23 +2988,30 @@ export default function IeltsPlatform() {
                             : "hover:bg-gray-50 text-slate-700"
                         }`}
                       >
-                        {/* Number / Done indicator */}
+                        {/* Number / Done / Lock indicator */}
                         <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-[10px] font-bold ${
                           isDone
                             ? "bg-emerald-100 text-emerald-700"
                             : isActive
                             ? "bg-indigo-600 text-white"
+                            : locked
+                            ? "bg-gray-100 text-slate-400"
                             : "bg-gray-100 text-slate-500 group-hover:bg-gray-200"
                         }`}>
-                          {isDone ? "✓" : padNum(lesson.number)}
+                          {isDone ? "✓" : locked ? "🔒" : padNum(lesson.number)}
                         </div>
 
                         {/* Title & meta */}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className={`text-xs font-medium truncate ${isActive ? "text-indigo-700 font-semibold" : ""}`}>
+                            <span className={`text-xs font-medium truncate ${isActive ? "text-indigo-700 font-semibold" : locked ? "text-slate-500" : ""}`}>
                               Lesson {lesson.number}: {lesson.title}
                             </span>
+                            {!hasFullAccess && lesson.number === 1 && (
+                              <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/70">
+                                Free
+                              </span>
+                            )}
                             {isExamLesson && (
                               <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/60">
                                 Exam
@@ -3063,18 +3146,29 @@ export default function IeltsPlatform() {
             </h1>
           </div>
 
-          <button
-            type="button"
-            onClick={() => toggleLessonCompleted(currentLesson.id)}
-            className={`shrink-0 text-xs font-medium px-4 py-2 rounded-xl border transition flex items-center gap-1.5 ${
-              completedLessons[currentLesson.id]
-                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                : "bg-white border-gray-200 text-slate-600 hover:bg-gray-50"
-            }`}
-          >
-            {completedLessons[currentLesson.id] ? "✓ Completed" : "Mark Complete"}
-          </button>
+          {!isLessonLocked(currentLesson.number) ? (
+            <button
+              type="button"
+              onClick={() => toggleLessonCompleted(currentLesson.id)}
+              className={`shrink-0 text-xs font-medium px-4 py-2 rounded-xl border transition flex items-center gap-1.5 ${
+                completedLessons[currentLesson.id]
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : "bg-white border-gray-200 text-slate-600 hover:bg-gray-50"
+              }`}
+            >
+              {completedLessons[currentLesson.id] ? "✓ Completed" : "Mark Complete"}
+            </button>
+          ) : (
+            <span className="shrink-0 text-xs font-semibold text-slate-500 bg-gray-100 border border-gray-200 px-3 py-1.5 rounded-xl">
+              🔒 Locked
+            </span>
+          )}
         </div>
+
+        {isLessonLocked(currentLesson.number) ? (
+          renderLockedLessonCard("Speaking", currentLesson, () => setActiveLessonIndex(0))
+        ) : (
+        <div className="space-y-6">
 
         {/* ═══════════════════════════════════════════════════════ */}
         {/* STANDARD LESSON VIEW */}
@@ -3776,11 +3870,14 @@ export default function IeltsPlatform() {
           </div>
         )}
 
+        </div>
+        )}
+
           </div>
         )}
 
         {/* ═══════════════════════════════════════════════════════ */}
-        {/* WRITING MASTERCLASS VIEW (9 LESSONS) */}
+        {/* WRITING MASTERCLASS VIEW (12 LESSONS) */}
         {/* ═══════════════════════════════════════════════════════ */}
         {isWritingCourse && (() => {
           const draftText = writingDrafts[currentWritingLesson.id] || "";
@@ -3810,18 +3907,29 @@ export default function IeltsPlatform() {
                   </h1>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => toggleWritingCompleted(currentWritingLesson.id)}
-                  className={`shrink-0 text-xs font-medium px-4 py-2 rounded-xl border transition flex items-center gap-1.5 ${
-                    isWritingDone
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : "bg-white border-gray-200 text-slate-600 hover:bg-gray-50"
-                  }`}
-                >
-                  {isWritingDone ? "✓ Completed" : "Mark Complete"}
-                </button>
+                {!isLessonLocked(currentWritingLesson.number) ? (
+                  <button
+                    type="button"
+                    onClick={() => toggleWritingCompleted(currentWritingLesson.id)}
+                    className={`shrink-0 text-xs font-medium px-4 py-2 rounded-xl border transition flex items-center gap-1.5 ${
+                      isWritingDone
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-white border-gray-200 text-slate-600 hover:bg-gray-50"
+                    }`}
+                  >
+                    {isWritingDone ? "✓ Completed" : "Mark Complete"}
+                  </button>
+                ) : (
+                  <span className="shrink-0 text-xs font-semibold text-slate-500 bg-gray-100 border border-gray-200 px-3 py-1.5 rounded-xl">
+                    🔒 Locked
+                  </span>
+                )}
               </div>
+
+              {isLessonLocked(currentWritingLesson.number) ? (
+                renderLockedLessonCard("Writing", currentWritingLesson, () => setActiveWritingIndex(0))
+              ) : (
+              <div className="space-y-6">
 
               {/* Writing 3-Tab Bar */}
               <div className="border-b border-gray-200 overflow-x-auto">
@@ -4338,6 +4446,8 @@ export default function IeltsPlatform() {
                     )}
                   </div>
                 </div>
+              )}
+              </div>
               )}
             </div>
           );

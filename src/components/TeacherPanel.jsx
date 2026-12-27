@@ -41,6 +41,16 @@ export default function TeacherPanel({
 
   const [statusFilter, setStatusFilter] = useState("all");
   const [courseFilter, setCourseFilter] = useState("all");
+  const [activeTeacherTab, setActiveTeacherTab] = useState("submissions");
+
+  // Students management tab state
+  const [studentsList, setStudentsList] = useState([]);
+  const [loadingStudents, setLoadingStudents] = useState(false);
+  const [studentsError, setStudentsError] = useState("");
+  const [studentSearch, setStudentSearch] = useState("");
+  const [togglingAccessById, setTogglingAccessById] = useState({});
+  const [accessNoticeById, setAccessNoticeById] = useState({});
+  const [accessErrorById, setAccessErrorById] = useState({});
 
   // Per-submission review draft values & save status
   const [reviewEdits, setReviewEdits] = useState({});
@@ -119,11 +129,85 @@ export default function TeacherPanel({
     }
   }, [authUser, isTeacher]);
 
+  const fetchAllStudents = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase || !authUser || !isTeacher) return;
+
+    setLoadingStudents(true);
+    setStudentsError("");
+
+    try {
+      let queryResult = await supabase
+        .from("profiles")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (queryResult.error && String(queryResult.error.message || "").toLowerCase().includes("created_at")) {
+        queryResult = await supabase.from("profiles").select("*");
+      }
+
+      if (queryResult.error) {
+        setStudentsError(queryResult.error.message || "Unable to load students list.");
+        setStudentsList([]);
+      } else {
+        setStudentsList(Array.isArray(queryResult.data) ? queryResult.data : []);
+      }
+    } catch (err) {
+      setStudentsError("Unable to load students list. Please try again.");
+      setStudentsList([]);
+    } finally {
+      setLoadingStudents(false);
+    }
+  }, [authUser, isTeacher]);
+
+  const handleToggleStudentAccess = async (student) => {
+    if (!isSupabaseConfigured || !supabase || !student || !student.id) return;
+    const nextPaid = !student.has_paid;
+
+    setTogglingAccessById((prev) => ({ ...prev, [student.id]: true }));
+    setAccessErrorById((prev) => ({ ...prev, [student.id]: "" }));
+    setAccessNoticeById((prev) => ({ ...prev, [student.id]: "" }));
+
+    try {
+      const { error } = await supabase
+        .from("profiles")
+        .update({ has_paid: nextPaid })
+        .eq("id", student.id);
+
+      if (error) {
+        setAccessErrorById((prev) => ({
+          ...prev,
+          [student.id]: error.message || "Unable to update student access."
+        }));
+      } else {
+        setStudentsList((prev) =>
+          prev.map((row) =>
+            row.id === student.id ? { ...row, has_paid: nextPaid } : row
+          )
+        );
+        setAccessNoticeById((prev) => ({
+          ...prev,
+          [student.id]: nextPaid ? "Full course access granted." : "Course access revoked."
+        }));
+        if (authUser && student.id === authUser.id && onProfileRefresh) {
+          onProfileRefresh();
+        }
+      }
+    } catch (err) {
+      setAccessErrorById((prev) => ({
+        ...prev,
+        [student.id]: "Something went wrong while updating access."
+      }));
+    } finally {
+      setTogglingAccessById((prev) => ({ ...prev, [student.id]: false }));
+    }
+  };
+
   useEffect(() => {
     if (isTeacher) {
       fetchAllSubmissions();
+      fetchAllStudents();
     }
-  }, [isTeacher, fetchAllSubmissions]);
+  }, [isTeacher, fetchAllSubmissions, fetchAllStudents]);
 
   const handleUnlockSubmit = async (e) => {
     e.preventDefault();
@@ -363,6 +447,19 @@ export default function TeacherPanel({
     return true;
   });
 
+  const paidStudentsCount = studentsList.filter(
+    (st) => st.has_paid === true || st.role === "teacher"
+  ).length;
+
+  const filteredStudents = studentsList.filter((st) => {
+    const q = studentSearch.trim().toLowerCase();
+    if (!q) return true;
+    const nameStr = (st.full_name || "").toLowerCase();
+    const emailStr = (st.email || "").toLowerCase();
+    const idStr = (st.id || "").toLowerCase();
+    return nameStr.includes(q) || emailStr.includes(q) || idStr.includes(q);
+  });
+
   return (
     <div className="space-y-6">
       {/* Dashboard Header */}
@@ -374,22 +471,26 @@ export default function TeacherPanel({
             </span>
             <span className="text-slate-300">•</span>
             <span className="text-[11px] text-slate-500">
-              {submissions.length} total • {pendingCount} pending • {reviewedCount} reviewed
+              {activeTeacherTab === "submissions"
+                ? `${submissions.length} total • ${pendingCount} pending • ${reviewedCount} reviewed`
+                : `${studentsList.length} users • ${paidStudentsCount} with full access`}
             </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-            Student Submissions
+            {activeTeacherTab === "submissions" ? "Student Submissions" : "Students & Course Access"}
           </h1>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={fetchAllSubmissions}
-            disabled={loadingSubs}
+            onClick={activeTeacherTab === "submissions" ? fetchAllSubmissions : fetchAllStudents}
+            disabled={activeTeacherTab === "submissions" ? loadingSubs : loadingStudents}
             className="px-3.5 py-2 bg-white hover:bg-gray-50 border border-gray-200 text-slate-700 text-xs font-medium rounded-xl transition disabled:opacity-50"
           >
-            {loadingSubs ? "Refreshing..." : "↺ Refresh"}
+            {(activeTeacherTab === "submissions" ? loadingSubs : loadingStudents)
+              ? "Refreshing..."
+              : "↺ Refresh"}
           </button>
           <button
             type="button"
@@ -401,6 +502,36 @@ export default function TeacherPanel({
         </div>
       </div>
 
+      {/* Main Teacher Section Tabs: Submissions | Students */}
+      <div className="border-b border-gray-200">
+        <div className="flex gap-8">
+          <button
+            type="button"
+            onClick={() => setActiveTeacherTab("submissions")}
+            className={`pb-3 text-sm font-medium transition relative ${
+              activeTeacherTab === "submissions"
+                ? "text-indigo-600 font-semibold border-b-2 border-indigo-600 -mb-px"
+                : "text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            Submissions ({submissions.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTeacherTab("students")}
+            className={`pb-3 text-sm font-medium transition relative ${
+              activeTeacherTab === "students"
+                ? "text-indigo-600 font-semibold border-b-2 border-indigo-600 -mb-px"
+                : "text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            Students ({studentsList.length})
+          </button>
+        </div>
+      </div>
+
+      {activeTeacherTab === "submissions" && (
+      <div className="space-y-6">
       {/* Filters Bar */}
       <div className="bg-white border border-gray-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {/* Status Filter Tabs */}
@@ -632,6 +763,131 @@ export default function TeacherPanel({
               </div>
             );
           })}
+        </div>
+      )}
+      </div>
+      )}
+
+      {/* ── STUDENTS ACCESS MANAGEMENT TAB ── */}
+      {activeTeacherTab === "students" && (
+        <div className="space-y-4">
+          {/* Search Bar */}
+          <div className="bg-white border border-gray-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <input
+              type="text"
+              value={studentSearch}
+              onChange={(e) => setStudentSearch(e.target.value)}
+              placeholder="Search students by name or email..."
+              className="w-full sm:max-w-md text-sm px-3.5 py-2 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+            />
+            <span className="text-xs text-slate-500 shrink-0">
+              Showing <span className="font-semibold text-slate-800">{filteredStudents.length}</span> of {studentsList.length}
+            </span>
+          </div>
+
+          {studentsError && (
+            <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl px-4 py-3">
+              {studentsError}
+            </div>
+          )}
+
+          {loadingStudents && studentsList.length === 0 ? (
+            <div className="bg-white border border-gray-200/80 rounded-2xl p-8 text-center text-sm text-slate-500">
+              Loading students...
+            </div>
+          ) : filteredStudents.length === 0 ? (
+            <div className="bg-white border border-gray-200/80 rounded-2xl p-8 text-center space-y-1">
+              <p className="text-sm font-semibold text-slate-800">No students found</p>
+              <p className="text-xs text-slate-400">
+                Try a different search term or click Refresh to reload the student list.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredStudents.map((st) => {
+                const isTeacherRow = st.role === "teacher";
+                const isPaid = st.has_paid === true;
+                const isBusy = !!togglingAccessById[st.id];
+                const displayName = st.full_name || st.email || `Student (${String(st.id).slice(0, 8)})`;
+
+                return (
+                  <div
+                    key={st.id}
+                    className="bg-white border border-gray-200/80 rounded-2xl p-4 sm:p-5 space-y-2.5"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900 truncate">
+                            {displayName}
+                          </span>
+                          <span
+                            className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                              isTeacherRow
+                                ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                : "bg-gray-100 text-slate-600 border-gray-200"
+                            }`}
+                          >
+                            {isTeacherRow ? "Teacher" : "Student"}
+                          </span>
+                          <span
+                            className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                              isPaid || isTeacherRow
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-amber-50 text-amber-800 border-amber-200"
+                            }`}
+                          >
+                            {isPaid || isTeacherRow ? "Full Access" : "Free Lesson 1 Only"}
+                          </span>
+                        </div>
+                        {st.email && (
+                          <p className="text-xs text-slate-500 truncate">{st.email}</p>
+                        )}
+                      </div>
+
+                      <div className="shrink-0">
+                        {isTeacherRow ? (
+                          <span className="text-xs font-medium text-indigo-600 bg-indigo-50 px-3 py-1.5 rounded-xl border border-indigo-200/60">
+                            Teacher Access
+                          </span>
+                        ) : isPaid ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleToggleStudentAccess(st)}
+                            className="w-full sm:w-auto px-4 py-2 bg-white hover:bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold rounded-xl transition disabled:opacity-50"
+                          >
+                            {isBusy ? "Updating..." : "Revoke Access"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleToggleStudentAccess(st)}
+                            className="w-full sm:w-auto px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition shadow-xs disabled:opacity-50"
+                          >
+                            {isBusy ? "Updating..." : "Grant Access"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {accessErrorById[st.id] && (
+                      <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl px-3.5 py-2">
+                        {accessErrorById[st.id]}
+                      </div>
+                    )}
+
+                    {accessNoticeById[st.id] && (
+                      <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl px-3.5 py-2">
+                        ✓ {accessNoticeById[st.id]}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>
