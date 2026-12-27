@@ -126,6 +126,29 @@ class LiveReloadHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         clean_path = self.path.split('?')[0]
+        if clean_path == '/__env.js':
+            import json
+            env_vars = {}
+            env_path = os.path.join(WATCH_DIR, '.env.local')
+            if os.path.isfile(env_path):
+                with open(env_path, 'r', encoding='utf-8') as ef:
+                    for raw_line in ef:
+                        line = raw_line.strip()
+                        if not line or line.startswith('#') or '=' not in line:
+                            continue
+                        k, v = line.split('=', 1)
+                        k = k.strip()
+                        v = v.strip().strip('"').strip("'")
+                        if k.startswith('VITE_'):
+                            env_vars[k] = v
+            js_payload = ('window.__VITE_ENV__ = ' + json.dumps(env_vars) + ';\n').encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/javascript; charset=utf-8')
+            self.send_header('Content-Length', str(len(js_payload)))
+            self.end_headers()
+            self.wfile.write(js_payload)
+            return
+
         if clean_path in ('', '/', '/index.html'):
             dev_file = os.path.join(WATCH_DIR, 'dev.html')
             index_file = dev_file if os.path.exists(dev_file) else os.path.join(WATCH_DIR, 'index.html')

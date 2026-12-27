@@ -11,6 +11,10 @@
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
   <!-- Babel Standalone -->
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- Supabase JS UMD (for local no-Node dev preview) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Local Vite env vars from .env.local (served only by local dev server) -->
+  <script src="/__env.js"></script>
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans antialiased" dir="ltr">
   <div id="root">
@@ -28,9 +32,11 @@
     async function loadAndRender() {
       try {
         const timestamp = Date.now();
-        const [response, writingRes] = await Promise.all([
+        const [response, writingRes, authModalRes, teacherPanelRes] = await Promise.all([
           fetch('./src/IeltsPlatform.jsx?t=' + timestamp),
-          fetch('./src/data/writingLessons.js?t=' + timestamp)
+          fetch('./src/data/writingLessons.js?t=' + timestamp),
+          fetch('./src/components/AuthModal.jsx?t=' + timestamp),
+          fetch('./src/components/TeacherPanel.jsx?t=' + timestamp)
         ]);
         if (!response.ok) {
           throw new Error('Failed to fetch src/IeltsPlatform.jsx: HTTP ' + response.status);
@@ -38,18 +44,35 @@
         if (!writingRes.ok) {
           throw new Error('Failed to fetch src/data/writingLessons.js: HTTP ' + writingRes.status);
         }
+        if (!authModalRes.ok) {
+          throw new Error('Failed to fetch src/components/AuthModal.jsx: HTTP ' + authModalRes.status);
+        }
+        if (!teacherPanelRes.ok) {
+          throw new Error('Failed to fetch src/components/TeacherPanel.jsx: HTTP ' + teacherPanelRes.status);
+        }
         const sourceCode = await response.text();
         const writingCode = (await writingRes.text())
           .replace(/export\s+const\s+/g, 'const ');
+        const authModalCode = (await authModalRes.text())
+          .replace(/import\s+(?:React\s*,?\s*)?(?:\{[^}]*\})?\s*from\s*['"]react['"];?/g, '')
+          .replace(/import\s+\{[^}]*\}\s+from\s+['"]\.\.\/lib\/supabase(?:\.js)?['"];?/g, '')
+          .replace(/export\s+default\s+function\s+AuthModal/g, 'function AuthModal');
+        const teacherPanelCode = (await teacherPanelRes.text())
+          .replace(/import\s+(?:React\s*,?\s*)?(?:\{[^}]*\})?\s*from\s*['"]react['"];?/g, '')
+          .replace(/import\s+\{[^}]*\}\s+from\s+['"]\.\.\/lib\/supabase(?:\.js)?['"];?/g, '')
+          .replace(/export\s+default\s+function\s+TeacherPanel/g, 'function TeacherPanel');
 
-        // 1. Strip ES module imports (React is global via UMD; writingLessons is inlined above)
+        // 1. Strip ES module imports (React & Supabase are global via UMD; modules are inlined above)
         let processedCode = sourceCode
           .replace(/import\s+(?:React\s*,?\s*)?(?:\{[^}]*\})?\s*from\s*['"]react['"];?/g, '')
           .replace(/import\s+\{[^}]*\}\s+from\s+['"]\.\/data\/writingLessons(?:\.js)?['"];?/g, '')
+          .replace(/import\s+\{[^}]*\}\s+from\s+['"]\.\/lib\/supabase(?:\.js)?['"];?/g, '')
+          .replace(/import\s+AuthModal\s+from\s+['"]\.\/components\/AuthModal(?:\.jsx)?['"];?/g, '')
+          .replace(/import\s+TeacherPanel\s+from\s+['"]\.\/components\/TeacherPanel(?:\.jsx)?['"];?/g, '')
           .replace(/export\s+default\s+function\s+([A-Za-z0-9_]+)/g, 'window.IeltsPlatform = function $1')
           .replace(/export\s+default\s+([A-Za-z0-9_]+);?/g, 'window.IeltsPlatform = $1;');
 
-        // 2. Destructure React hooks directly into local scope
+        // 2. Destructure React hooks and initialize local Supabase client from window.__VITE_ENV__
         const hookPreamble = `
           const { 
             useState, 
@@ -60,9 +83,14 @@
             useContext, 
             useReducer 
           } = React;
+          const __env = window.__VITE_ENV__ || {};
+          const isSupabaseConfigured = Boolean(__env.VITE_SUPABASE_URL && __env.VITE_SUPABASE_ANON_KEY && window.supabase && window.supabase.createClient);
+          const supabase = isSupabaseConfigured
+            ? window.supabase.createClient(__env.VITE_SUPABASE_URL, __env.VITE_SUPABASE_ANON_KEY)
+            : null;
         `;
 
-        const codeToTransform = hookPreamble + '\n' + writingCode + '\n' + processedCode;
+        const codeToTransform = hookPreamble + '\n' + writingCode + '\n' + authModalCode + '\n' + teacherPanelCode + '\n' + processedCode;
 
         // 3. Transform using classic runtime (React.createElement) to avoid ES module runtime imports
         const transformed = Babel.transform(codeToTransform, {

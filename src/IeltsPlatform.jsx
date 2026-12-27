@@ -1,5 +1,8 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { writingLessons } from "./data/writingLessons.js";
+import { supabase, isSupabaseConfigured } from "./lib/supabase.js";
+import AuthModal from "./components/AuthModal.jsx";
+import TeacherPanel from "./components/TeacherPanel.jsx";
 
 const R2_SPEAKING_BASE = "https://pub-b36bd5f5a4464dbd8c376f9d3f06ea80.r2.dev/speaking/";
 
@@ -1385,6 +1388,24 @@ export default function IeltsPlatform() {
   const [studentNotes, setStudentNotes] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [authUser, setAuthUser] = useState(null);
+  const [userProfile, setUserProfile] = useState(null);
+  const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [showTeacherPanel, setShowTeacherPanel] = useState(false);
+  const [pendingTeacherPanel, setPendingTeacherPanel] = useState(false);
+  const [writingSubmitting, setWritingSubmitting] = useState(false);
+  const [writingSubmitError, setWritingSubmitError] = useState("");
+  const [writingSubmitSuccess, setWritingSubmitSuccess] = useState("");
+  const [lessonSubmissions, setLessonSubmissions] = useState([]);
+  const [submissionsLoading, setSubmissionsLoading] = useState(false);
+  const [submissionsError, setSubmissionsError] = useState("");
+  const [speakingSubmitting, setSpeakingSubmitting] = useState(false);
+  const [speakingSubmitError, setSpeakingSubmitError] = useState("");
+  const [speakingSubmitSuccess, setSpeakingSubmitSuccess] = useState("");
+  const [speakingSubmissions, setSpeakingSubmissions] = useState([]);
+  const [speakingSubsLoading, setSpeakingSubsLoading] = useState(false);
+  const [speakingSubsError, setSpeakingSubsError] = useState("");
 
   const dropdownRef = useRef(null);
   const mediaRecorderRef = useRef(null);
@@ -1394,6 +1415,7 @@ export default function IeltsPlatform() {
   const submittedRecordingsRef = useRef({});
   const pendingSubmitLessonRef = useRef(null);
   const studentNotesRef = useRef("");
+  const authUserRef = useRef(null);
 
   const currentLesson = lessonsData[activeLessonIndex] || lessonsData[0];
   const currentWritingLesson = writingLessons[activeWritingIndex] || writingLessons[0];
@@ -1418,7 +1440,259 @@ export default function IeltsPlatform() {
 
   useEffect(() => {
     setActiveWritingTab("part1");
+    setWritingSubmitError("");
+    setWritingSubmitSuccess("");
   }, [activeWritingIndex]);
+
+  // Listen for Supabase authentication session changes
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let mounted = true;
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!mounted) return;
+        setAuthUser(data && data.session ? data.session.user : null);
+        setAuthLoading(false);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setAuthLoading(false);
+      });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      setAuthUser(session ? session.user : null);
+      if (!session) {
+        setUserProfile(null);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      if (authListener && authListener.subscription) {
+        authListener.subscription.unsubscribe();
+      }
+    };
+  }, []);
+
+  // Fetch user profile (role, has_paid, full_name) from profiles table when signed in
+  const refreshUserProfile = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase || !authUser) {
+      setUserProfile(null);
+      return null;
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("role, has_paid, full_name")
+        .eq("id", authUser.id)
+        .maybeSingle();
+
+      if (!error && data) {
+        setUserProfile(data);
+        return data;
+      }
+      setUserProfile(null);
+      return null;
+    } catch (err) {
+      setUserProfile(null);
+      return null;
+    }
+  }, [authUser]);
+
+  useEffect(() => {
+    refreshUserProfile();
+  }, [refreshUserProfile]);
+
+  // If user clicked Teacher Panel while signed out, open it automatically after signing in
+  useEffect(() => {
+    if (authUser && pendingTeacherPanel) {
+      setPendingTeacherPanel(false);
+      setShowTeacherPanel(true);
+    }
+  }, [authUser, pendingTeacherPanel]);
+
+  const handleToggleTeacherPanel = () => {
+    setDropdownOpen(false);
+    if (showTeacherPanel) {
+      setShowTeacherPanel(false);
+      return;
+    }
+    if (!authUser) {
+      setPendingTeacherPanel(true);
+      setAuthModalOpen(true);
+      return;
+    }
+    if (isRecording) {
+      stopRecording();
+    }
+    setShowTeacherPanel(true);
+  };
+
+  const handleSignOut = async () => {
+    if (isSupabaseConfigured && supabase) {
+      try {
+        await supabase.auth.signOut();
+      } catch (err) {
+        // Ignore network errors on sign out
+      }
+    }
+    setAuthUser(null);
+    setUserProfile(null);
+    setShowTeacherPanel(false);
+    setPendingTeacherPanel(false);
+  };
+
+  const userDisplayName =
+    (userProfile && userProfile.full_name) ||
+    (authUser && authUser.user_metadata && authUser.user_metadata.full_name) ||
+    (authUser && authUser.email) ||
+    "";
+
+  const formatSubmissionDate = (isoString) => {
+    if (!isoString) return "";
+    try {
+      return new Date(isoString).toLocaleString(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+    } catch (err) {
+      return isoString;
+    }
+  };
+
+  // Fetch logged-in student's previous submissions for the active Writing lesson
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !authUser || !isWritingCourse) {
+      setLessonSubmissions([]);
+      setSubmissionsLoading(false);
+      setSubmissionsError("");
+      return;
+    }
+
+    let active = true;
+    setSubmissionsLoading(true);
+    setSubmissionsError("");
+
+    supabase
+      .from("submissions")
+      .select("*")
+      .eq("user_id", authUser.id)
+      .eq("course", "writing")
+      .eq("lesson_number", currentWritingLesson.number)
+      .order("created_at", { ascending: false })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setSubmissionsError(error.message || "Unable to load previous submissions.");
+          setLessonSubmissions([]);
+        } else {
+          setLessonSubmissions(Array.isArray(data) ? data : []);
+        }
+        setSubmissionsLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setSubmissionsError("Unable to load previous submissions.");
+        setLessonSubmissions([]);
+        setSubmissionsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authUser, isWritingCourse, currentWritingLesson.number]);
+
+  const handleSubmitWritingToTeacher = async () => {
+    setWritingSubmitError("");
+    setWritingSubmitSuccess("");
+
+    if (!authUser) {
+      setAuthModalOpen(true);
+      return;
+    }
+
+    if (!isSupabaseConfigured || !supabase) {
+      setWritingSubmitError("Submission service is not configured yet. Please check your Supabase environment variables.");
+      return;
+    }
+
+    let essayContent = "";
+    let totalWords = 0;
+
+    if (currentWritingLesson.exercise.examParts) {
+      const filledParts = [];
+      currentWritingLesson.exercise.examParts.forEach((part) => {
+        const partText = (writingDrafts[part.id] || "").trim();
+        if (partText) {
+          filledParts.push(`${part.badge} — ${part.title}\n\n${partText}`);
+          totalWords += countWords(partText);
+        }
+      });
+      essayContent = filledParts.join("\n\n---\n\n");
+    } else {
+      essayContent = (writingDrafts[currentWritingLesson.id] || "").trim();
+      totalWords = countWords(essayContent);
+    }
+
+    if (!essayContent) {
+      setWritingSubmitError("Please write your essay before submitting to your teacher.");
+      return;
+    }
+
+    setWritingSubmitting(true);
+    try {
+      const { data, error } = await supabase
+        .from("submissions")
+        .insert([
+          {
+            user_id: authUser.id,
+            course: "writing",
+            lesson_number: currentWritingLesson.number,
+            content: essayContent,
+            word_count: totalWords,
+            status: "pending"
+          }
+        ])
+        .select()
+        .single();
+
+      if (error) {
+        setWritingSubmitError(error.message || "Unable to submit your essay. Please try again.");
+      } else {
+        setWritingSubmitSuccess("Submitted to your teacher!");
+        if (data) {
+          setLessonSubmissions((prev) => [data, ...prev]);
+        } else {
+          // Fallback refresh if insert didn't return row
+          const { data: refreshed } = await supabase
+            .from("submissions")
+            .select("*")
+            .eq("user_id", authUser.id)
+            .eq("course", "writing")
+            .eq("lesson_number", currentWritingLesson.number)
+            .order("created_at", { ascending: false });
+          if (Array.isArray(refreshed)) {
+            setLessonSubmissions(refreshed);
+          }
+        }
+      }
+    } catch (err) {
+      setWritingSubmitError("Something went wrong while submitting. Please check your connection and try again.");
+    } finally {
+      setWritingSubmitting(false);
+    }
+  };
 
   useEffect(() => {
     recordedAudioRef.current = recordedAudio;
@@ -1431,6 +1705,172 @@ export default function IeltsPlatform() {
   useEffect(() => {
     studentNotesRef.current = studentNotes;
   }, [studentNotes]);
+
+  useEffect(() => {
+    authUserRef.current = authUser;
+  }, [authUser]);
+
+  // Fetch logged-in student's previous Speaking submissions for the active Speaking lesson
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !authUser || isWritingCourse) {
+      setSpeakingSubmissions([]);
+      setSpeakingSubsLoading(false);
+      setSpeakingSubsError("");
+      return;
+    }
+
+    let active = true;
+    setSpeakingSubsLoading(true);
+    setSpeakingSubsError("");
+
+    supabase
+      .from("submissions")
+      .select("*")
+      .eq("user_id", authUser.id)
+      .eq("course", "speaking")
+      .eq("lesson_number", currentLesson.number)
+      .order("created_at", { ascending: false })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setSpeakingSubsError(error.message || "Unable to load previous submissions.");
+          setSpeakingSubmissions([]);
+        } else {
+          setSpeakingSubmissions(Array.isArray(data) ? data : []);
+        }
+        setSpeakingSubsLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setSpeakingSubsError("Unable to load previous submissions.");
+        setSpeakingSubmissions([]);
+        setSpeakingSubsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authUser, isWritingCourse, currentLesson.number]);
+
+  const uploadAndSubmitSpeaking = async (audioObj, lessonObj, notesText) => {
+    const user = authUserRef.current;
+    if (!user) {
+      setAuthModalOpen(true);
+      return;
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      setSpeakingSubmitError("Submission service is not configured yet. Please check your Supabase environment variables.");
+      return;
+    }
+    if (!audioObj || !audioObj.blob) {
+      setSpeakingSubmitError("Please record your audio response before submitting to your teacher.");
+      return;
+    }
+
+    const rawMime = (audioObj.mimeType || audioObj.blob.type || "audio/webm").toLowerCase();
+    let ext = "webm";
+    let contentType = "audio/webm";
+    if (rawMime.includes("mp4") || rawMime.includes("m4a")) {
+      ext = "mp4";
+      contentType = "audio/mp4";
+    } else if (rawMime.includes("ogg")) {
+      ext = "ogg";
+      contentType = "audio/ogg";
+    } else if (rawMime.includes("wav")) {
+      ext = "wav";
+      contentType = "audio/wav";
+    }
+
+    const storagePath = `${user.id}/lesson-${lessonObj.number}-${Date.now()}.${ext}`;
+
+    setSpeakingSubmitting(true);
+    setSpeakingSubmitError("");
+    setSpeakingSubmitSuccess("");
+
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from("speaking-audio")
+        .upload(storagePath, audioObj.blob, {
+          contentType: contentType,
+          upsert: false
+        });
+
+      if (uploadError) {
+        setSpeakingSubmitError(uploadError.message || "Unable to upload audio recording. Please try again.");
+        setSpeakingSubmitting(false);
+        return;
+      }
+
+      const { data: urlData } = supabase.storage
+        .from("speaking-audio")
+        .getPublicUrl(storagePath);
+
+      const publicAudioUrl = urlData && urlData.publicUrl ? urlData.publicUrl : "";
+      if (!publicAudioUrl) {
+        setSpeakingSubmitError("Audio uploaded, but could not generate public URL.");
+        setSpeakingSubmitting(false);
+        return;
+      }
+
+      const trimmedNotes = notesText && typeof notesText === "string" ? notesText.trim() : "";
+      const rowPayload = {
+        user_id: user.id,
+        course: "speaking",
+        lesson_number: lessonObj.number,
+        audio_url: publicAudioUrl,
+        status: "pending"
+      };
+      if (trimmedNotes) {
+        rowPayload.content = trimmedNotes;
+      }
+
+      const { data: insertedRow, error: insertError } = await supabase
+        .from("submissions")
+        .insert([rowPayload])
+        .select()
+        .single();
+
+      if (insertError) {
+        setSpeakingSubmitError(insertError.message || "Unable to save your submission. Please try again.");
+        setSpeakingSubmitting(false);
+        return;
+      }
+
+      const timeLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      setSubmittedRecordings((prev) => ({
+        ...prev,
+        [lessonObj.id]: {
+          url: audioObj.url,
+          blob: audioObj.blob,
+          mimeType: contentType,
+          notes: trimmedNotes,
+          submittedAt: timeLabel
+        }
+      }));
+      setCompletedLessons((prev) => ({ ...prev, [lessonObj.id]: true }));
+      setSubmitted(true);
+      setSpeakingSubmitSuccess("Audio submitted to your teacher!");
+
+      if (insertedRow) {
+        setSpeakingSubmissions((prev) => [insertedRow, ...prev]);
+      } else {
+        const { data: refreshed } = await supabase
+          .from("submissions")
+          .select("*")
+          .eq("user_id", user.id)
+          .eq("course", "speaking")
+          .eq("lesson_number", lessonObj.number)
+          .order("created_at", { ascending: false });
+        if (Array.isArray(refreshed)) {
+          setSpeakingSubmissions(refreshed);
+        }
+      }
+    } catch (err) {
+      setSpeakingSubmitError("Something went wrong while uploading your audio. Please try again.");
+    } finally {
+      setSpeakingSubmitting(false);
+    }
+  };
 
   const stopMediaTracks = () => {
     if (mediaStreamRef.current) {
@@ -1519,22 +1959,14 @@ export default function IeltsPlatform() {
         setIsRecording(false);
         setSpeechTimerRunning(false);
 
-        const pendingLessonId = pendingSubmitLessonRef.current;
-        if (pendingLessonId) {
+        const pendingLesson = pendingSubmitLessonRef.current;
+        if (pendingLesson) {
           pendingSubmitLessonRef.current = null;
-          const timeLabel = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-          setSubmittedRecordings((prev) => ({
-            ...prev,
-            [pendingLessonId]: {
-              url: createdAudio ? createdAudio.url : null,
-              blob: createdAudio ? createdAudio.blob : null,
-              mimeType: createdAudio ? createdAudio.mimeType : null,
-              notes: studentNotesRef.current,
-              submittedAt: timeLabel
-            }
-          }));
-          setCompletedLessons((prev) => ({ ...prev, [pendingLessonId]: true }));
-          setSubmitted(true);
+          if (createdAudio && createdAudio.blob) {
+            uploadAndSubmitSpeaking(createdAudio, pendingLesson, studentNotesRef.current);
+          } else {
+            setSpeakingSubmitError("No audio was captured. Please record your response again.");
+          }
         }
       };
 
@@ -1550,6 +1982,8 @@ export default function IeltsPlatform() {
       mediaRecorderRef.current = recorder;
       setRecordedAudio(null);
       setSubmitted(false);
+      setSpeakingSubmitError("");
+      setSpeakingSubmitSuccess("");
       setSpeechTimer((prev) => (resetTimer || prev === 0 ? 120 : prev));
       recorder.start();
       setIsRecording(true);
@@ -1588,26 +2022,34 @@ export default function IeltsPlatform() {
   };
 
   const handleSubmitExercise = () => {
+    setSpeakingSubmitError("");
+    setSpeakingSubmitSuccess("");
+
+    if (!authUser) {
+      setAuthModalOpen(true);
+      return;
+    }
+
     if (isRecording) {
-      pendingSubmitLessonRef.current = currentLesson.id;
+      pendingSubmitLessonRef.current = {
+        id: currentLesson.id,
+        number: currentLesson.number
+      };
       stopRecording();
       return;
     }
-    const existingSaved = submittedRecordings[currentLesson.id];
-    const audioToSave = recordedAudio || (existingSaved && existingSaved.url ? existingSaved : null);
 
-    setSubmittedRecordings((prev) => ({
-      ...prev,
-      [currentLesson.id]: {
-        url: audioToSave ? audioToSave.url : null,
-        blob: audioToSave ? audioToSave.blob : null,
-        mimeType: audioToSave ? audioToSave.mimeType : null,
-        notes: studentNotes,
-        submittedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-      }
-    }));
-    setCompletedLessons((prev) => ({ ...prev, [currentLesson.id]: true }));
-    setSubmitted(true);
+    const existingSaved = submittedRecordings[currentLesson.id];
+    const audioToSubmit =
+      (recordedAudio && recordedAudio.blob ? recordedAudio : null) ||
+      (existingSaved && existingSaved.blob ? existingSaved : null);
+
+    if (!audioToSubmit) {
+      setSpeakingSubmitError("Please record your audio response before submitting to your teacher.");
+      return;
+    }
+
+    uploadAndSubmitSpeaking(audioToSubmit, currentLesson, studentNotes);
   };
 
   // Cleanup recorder on unmount
@@ -1638,6 +2080,8 @@ export default function IeltsPlatform() {
     stopMediaTracks();
     setIsRecording(false);
     setRecordingError("");
+    setSpeakingSubmitError("");
+    setSpeakingSubmitSuccess("");
     setActiveVideoTab("part1");
     setPrepTimer(60);
     setPrepTimerRunning(false);
@@ -1699,14 +2143,17 @@ export default function IeltsPlatform() {
 
   const handleWritingDraftChange = (lessonId, value) => {
     setWritingDrafts((prev) => ({ ...prev, [lessonId]: value }));
+    if (writingSubmitError) setWritingSubmitError("");
+    if (writingSubmitSuccess) setWritingSubmitSuccess("");
   };
 
   const handleSwitchCourse = (course) => {
+    setShowTeacherPanel(false);
+    setDropdownOpen(false);
     if (course === activeCourse) return;
     if (isRecording) {
       stopRecording();
     }
-    setDropdownOpen(false);
     setActiveCourse(course);
   };
 
@@ -2259,6 +2706,116 @@ export default function IeltsPlatform() {
     </div>
   );
 
+  const renderSpeakingSubmissionsCard = () => (
+    <div className="bg-white border border-gray-200/80 rounded-2xl p-6 space-y-4">
+      <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+        <h4 className="text-sm font-bold text-slate-900">
+          Your Previous Submissions — Lesson {currentLesson.number}
+        </h4>
+        {authUser && speakingSubmissions.length > 0 && (
+          <span className="text-[11px] font-medium text-slate-500 bg-gray-100 px-2.5 py-0.5 rounded-full">
+            {speakingSubmissions.length} submitted
+          </span>
+        )}
+      </div>
+
+      {!authUser ? (
+        <div className="bg-gray-50 border border-gray-200/70 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs text-slate-600">
+            Sign in to submit your speaking recordings and view your teacher&apos;s Band Score and feedback.
+          </p>
+          <button
+            type="button"
+            onClick={() => setAuthModalOpen(true)}
+            className="shrink-0 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition"
+          >
+            Sign In
+          </button>
+        </div>
+      ) : speakingSubsLoading ? (
+        <p className="text-xs text-slate-400 py-2">
+          Loading your previous submissions...
+        </p>
+      ) : speakingSubsError ? (
+        <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl px-4 py-3">
+          {speakingSubsError}
+        </div>
+      ) : speakingSubmissions.length === 0 ? (
+        <p className="text-xs text-slate-500 py-1">
+          You haven&apos;t submitted a speaking recording for Lesson {currentLesson.number} yet. Record your response above and click Submit to Teacher.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {speakingSubmissions.map((sub, idx) => {
+            const isReviewed =
+              (sub.status && sub.status.toLowerCase() === "reviewed") ||
+              (sub.band_score !== null && sub.band_score !== undefined) ||
+              Boolean(sub.teacher_feedback || sub.feedback);
+            const feedbackText = sub.teacher_feedback || sub.feedback || "";
+            const bandScore =
+              sub.band_score !== null && sub.band_score !== undefined
+                ? sub.band_score
+                : sub.score;
+
+            return (
+              <div
+                key={sub.id || idx}
+                className="bg-gray-50 border border-gray-200/80 rounded-xl p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800">
+                    {formatSubmissionDate(sub.created_at) || "Just now"}
+                  </span>
+
+                  <span
+                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                      isReviewed
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-amber-50 text-amber-800 border-amber-200"
+                    }`}
+                  >
+                    {isReviewed ? "Reviewed" : "Pending"}
+                  </span>
+                </div>
+
+                {sub.audio_url && (
+                  <audio controls src={sub.audio_url} className="w-full h-10">
+                    Your browser does not support audio playback.
+                  </audio>
+                )}
+
+                {isReviewed && (
+                  <div className="bg-white border border-emerald-200/80 rounded-xl p-3.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900">
+                        Teacher Review
+                      </span>
+                      {bandScore !== null && bandScore !== undefined && (
+                        <span className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-lg">
+                          Band Score: {bandScore}
+                        </span>
+                      )}
+                    </div>
+                    {feedbackText && (
+                      <div className="space-y-1">
+                        <span className="text-[11px] font-semibold text-slate-500 block">
+                          Teacher Feedback
+                        </span>
+                        <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                          {feedbackText}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-800 font-sans antialiased" dir="ltr">
 
@@ -2283,7 +2840,7 @@ export default function IeltsPlatform() {
                 type="button"
                 onClick={() => handleSwitchCourse("speaking")}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                  !isWritingCourse
+                  !showTeacherPanel && !isWritingCourse
                     ? "bg-white text-indigo-600 shadow-sm"
                     : "text-slate-500 hover:text-slate-800"
                 }`}
@@ -2294,7 +2851,7 @@ export default function IeltsPlatform() {
                 type="button"
                 onClick={() => handleSwitchCourse("writing")}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                  isWritingCourse
+                  !showTeacherPanel && isWritingCourse
                     ? "bg-white text-indigo-600 shadow-sm"
                     : "text-slate-500 hover:text-slate-800"
                 }`}
@@ -2304,8 +2861,9 @@ export default function IeltsPlatform() {
             </div>
           </div>
 
-          {/* Lesson Dropdown Trigger */}
-          <div className="relative flex-1 min-w-[200px] max-w-xs sm:max-w-sm" ref={dropdownRef}>
+          {/* Lesson Dropdown Trigger (hidden when Teacher Panel is open) */}
+          {!showTeacherPanel && (
+          <div className="relative flex-1 min-w-[180px] max-w-xs" ref={dropdownRef}>
             <button
               type="button"
               onClick={() => setDropdownOpen((o) => !o)}
@@ -2397,27 +2955,86 @@ export default function IeltsPlatform() {
               </div>
             )}
           </div>
+          )}
 
-          {/* Progress */}
-          <div className="hidden sm:flex items-center gap-2.5 shrink-0">
-            <span className="text-[11px] text-slate-500">
-              <span className="font-semibold text-slate-800">
-                {completedCount}/{totalLessonCount}
-              </span>{" "}
-              done
-            </span>
-            <div className="w-20 h-1.5 bg-gray-100 rounded-full overflow-hidden border border-gray-200/60">
-              <div
-                className="bg-indigo-600 h-full rounded-full transition-all duration-300"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
+          {/* Teacher Panel + Progress + Auth Controls */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleTeacherPanel}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition shrink-0 ${
+                showTeacherPanel
+                  ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                  : "bg-white hover:bg-gray-50 text-slate-700 border-gray-200"
+              }`}
+            >
+              {showTeacherPanel ? "← Lessons" : "Teacher Panel"}
+            </button>
+
+            {!showTeacherPanel && (
+              <div className="hidden lg:flex items-center gap-2 shrink-0">
+                <span className="text-[11px] text-slate-500">
+                  <span className="font-semibold text-slate-800">
+                    {completedCount}/{totalLessonCount}
+                  </span>{" "}
+                  done
+                </span>
+                <div className="w-16 h-1.5 bg-gray-100 rounded-full overflow-hidden border border-gray-200/60">
+                  <div
+                    className="bg-indigo-600 h-full rounded-full transition-all duration-300"
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {!authLoading && (
+              authUser ? (
+                <div className="flex items-center gap-2">
+                  <div
+                    title={authUser.email || userDisplayName}
+                    className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-xl max-w-[140px]"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                    <span className="text-xs font-medium text-slate-700 truncate">
+                      {userDisplayName}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="px-3 py-1.5 bg-white hover:bg-gray-50 border border-gray-200 text-slate-600 text-xs font-medium rounded-xl transition shrink-0"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAuthModalOpen(true)}
+                  className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition shadow-xs shrink-0"
+                >
+                  Sign In
+                </button>
+              )
+            )}
           </div>
         </div>
       </header>
 
       {/* ── MAIN CONTENT (single column, full-width up to max-width) ── */}
       <main className="max-w-4xl mx-auto px-5 sm:px-8 py-8 space-y-6">
+
+        {showTeacherPanel ? (
+          <TeacherPanel
+            authUser={authUser}
+            userProfile={userProfile}
+            onProfileRefresh={refreshUserProfile}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onBackToLessons={() => setShowTeacherPanel(false)}
+          />
+        ) : (
+        <div className="space-y-6">
 
         {!isWritingCourse && (
           <div className="space-y-6">
@@ -2963,30 +3580,33 @@ export default function IeltsPlatform() {
                     />
                     <div className="flex flex-col sm:flex-row justify-between items-center gap-3">
                       <p className="text-xs text-slate-400">
-                        Press Record to capture your response with your microphone, listen back, then submit.
+                        Press Record to capture your response with your microphone, listen back, then submit to your teacher.
                       </p>
                       <button
                         type="button"
+                        disabled={speakingSubmitting}
                         onClick={handleSubmitExercise}
-                        className={`w-full sm:w-auto px-6 py-2.5 font-semibold text-sm rounded-xl transition shadow-sm ${
-                          submitted ? "bg-emerald-600 text-white" : "bg-indigo-600 hover:bg-indigo-700 text-white"
-                        }`}
+                        className="w-full sm:w-auto px-6 py-2.5 font-semibold text-sm rounded-xl transition shadow-sm bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed text-white"
                       >
-                        {submitted ? "✓ Submitted" : "Submit & Complete"}
+                        {speakingSubmitting ? "Uploading & Submitting..." : "Submit to Teacher"}
                       </button>
                     </div>
-                    {submitted && (
+                    {speakingSubmitError && (
+                      <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl px-4 py-3">
+                        {speakingSubmitError}
+                      </div>
+                    )}
+                    {speakingSubmitSuccess && (
                       <div className="bg-emerald-50 border border-emerald-200/80 p-3.5 rounded-xl flex flex-wrap items-center justify-center gap-2 text-sm font-medium text-emerald-800">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">
-                          ✓ {hasSubmittedAudio ? "Audio recorded & submitted" : "Lesson marked complete"}
-                        </span>
-                        <span className="text-xs text-emerald-700">
-                          Lesson {currentLesson.number} saved{savedSubmission && savedSubmission.submittedAt ? ` at ${savedSubmission.submittedAt}` : ""}.
+                          ✓ {speakingSubmitSuccess}
                         </span>
                       </div>
                     )}
                   </div>
                 </div>
+
+                {renderSpeakingSubmissionsCard()}
               </div>
             )}
 
@@ -3130,25 +3750,28 @@ export default function IeltsPlatform() {
                 </p>
                 <button
                   type="button"
+                  disabled={speakingSubmitting}
                   onClick={handleSubmitExercise}
-                  className={`w-full sm:w-auto px-6 py-2.5 font-semibold text-sm rounded-xl transition shadow-sm ${
-                    submitted ? "bg-emerald-600 text-white" : "bg-indigo-600 hover:bg-indigo-700 text-white"
-                  }`}
+                  className="w-full sm:w-auto px-6 py-2.5 font-semibold text-sm rounded-xl transition shadow-sm bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed text-white"
                 >
-                  {submitted ? "✓ Submitted" : "Submit & Complete"}
+                  {speakingSubmitting ? "Uploading & Submitting..." : "Submit to Teacher"}
                 </button>
               </div>
-              {submitted && (
+              {speakingSubmitError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl px-4 py-3">
+                  {speakingSubmitError}
+                </div>
+              )}
+              {speakingSubmitSuccess && (
                 <div className="bg-emerald-50 border border-emerald-200/80 p-4 rounded-xl flex flex-wrap items-center justify-center gap-2 text-sm font-medium text-emerald-800">
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">
-                    ✓ {hasSubmittedAudio ? "Audio recorded & submitted" : "Assessment submitted"}
-                  </span>
-                  <span className="text-xs text-emerald-700">
-                    Lesson {currentLesson.number} saved{savedSubmission && savedSubmission.submittedAt ? ` at ${savedSubmission.submittedAt}` : ""}.
+                    ✓ {speakingSubmitSuccess}
                   </span>
                 </div>
               )}
             </div>
+
+            {renderSpeakingSubmissionsCard()}
 
           </div>
         )}
@@ -3438,14 +4061,27 @@ export default function IeltsPlatform() {
                             </button>
                             <button
                               type="button"
-                              disabled
-                              title="Teacher submission will be connected soon"
-                              className="flex-1 sm:flex-none px-5 py-2.5 text-xs font-semibold rounded-xl bg-gray-100 text-slate-400 border border-gray-200 cursor-not-allowed"
+                              disabled={writingSubmitting}
+                              onClick={handleSubmitWritingToTeacher}
+                              className="flex-1 sm:flex-none px-5 py-2.5 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed text-white transition shadow-sm"
                             >
-                              Submit to Teacher (Coming Soon)
+                              {writingSubmitting ? "Submitting..." : "Submit to Teacher"}
                             </button>
                           </div>
                         </div>
+
+                        {writingSubmitError && (
+                          <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl px-4 py-3">
+                            {writingSubmitError}
+                          </div>
+                        )}
+
+                        {writingSubmitSuccess && (
+                          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl px-4 py-3 flex items-center gap-2">
+                            <span>✓</span>
+                            <span>{writingSubmitSuccess}</span>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="space-y-6">
@@ -3556,15 +4192,148 @@ export default function IeltsPlatform() {
                               </button>
                               <button
                                 type="button"
-                                disabled
-                                title="Teacher submission will be connected soon"
-                                className="flex-1 sm:flex-none px-5 py-2.5 text-xs font-semibold rounded-xl bg-gray-100 text-slate-400 border border-gray-200 cursor-not-allowed"
+                                disabled={writingSubmitting}
+                                onClick={handleSubmitWritingToTeacher}
+                                className="flex-1 sm:flex-none px-5 py-2.5 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed text-white transition shadow-sm"
                               >
-                                Submit to Teacher (Coming Soon)
+                                {writingSubmitting ? "Submitting..." : "Submit to Teacher"}
                               </button>
                             </div>
                           </div>
+
+                          {writingSubmitError && (
+                            <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl px-4 py-3">
+                              {writingSubmitError}
+                            </div>
+                          )}
+
+                          {writingSubmitSuccess && (
+                            <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl px-4 py-3 flex items-center gap-2">
+                              <span>✓</span>
+                              <span>{writingSubmitSuccess}</span>
+                            </div>
+                          )}
                         </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Previous Submissions Section */}
+                  <div className="bg-white border border-gray-200/80 rounded-2xl p-6 space-y-4">
+                    <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Your Previous Submissions — Lesson {currentWritingLesson.number}
+                      </h4>
+                      {authUser && lessonSubmissions.length > 0 && (
+                        <span className="text-[11px] font-medium text-slate-500 bg-gray-100 px-2.5 py-0.5 rounded-full">
+                          {lessonSubmissions.length} submitted
+                        </span>
+                      )}
+                    </div>
+
+                    {!authUser ? (
+                      <div className="bg-gray-50 border border-gray-200/70 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <p className="text-xs text-slate-600">
+                          Sign in to submit your writing and view your teacher&apos;s Band Score and feedback.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setAuthModalOpen(true)}
+                          className="shrink-0 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition"
+                        >
+                          Sign In
+                        </button>
+                      </div>
+                    ) : submissionsLoading ? (
+                      <p className="text-xs text-slate-400 py-2">
+                        Loading your previous submissions...
+                      </p>
+                    ) : submissionsError ? (
+                      <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl px-4 py-3">
+                        {submissionsError}
+                      </div>
+                    ) : lessonSubmissions.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-1">
+                        You haven&apos;t submitted an essay for Lesson {currentWritingLesson.number} yet. Write your response above and click Submit to Teacher.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {lessonSubmissions.map((sub, idx) => {
+                          const isReviewed =
+                            (sub.status && sub.status.toLowerCase() === "reviewed") ||
+                            sub.band_score !== null && sub.band_score !== undefined ||
+                            Boolean(sub.teacher_feedback || sub.feedback);
+                          const feedbackText = sub.teacher_feedback || sub.feedback || "";
+                          const bandScore =
+                            sub.band_score !== null && sub.band_score !== undefined
+                              ? sub.band_score
+                              : sub.score;
+
+                          return (
+                            <div
+                              key={sub.id || idx}
+                              className="bg-gray-50 border border-gray-200/80 rounded-xl p-4 space-y-3"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                  <span className="font-semibold text-slate-800">
+                                    {formatSubmissionDate(sub.created_at) || "Just now"}
+                                  </span>
+                                  <span className="text-slate-300">•</span>
+                                  <span className="font-mono text-slate-600">
+                                    {sub.word_count || countWords(sub.content)} words
+                                  </span>
+                                </div>
+
+                                <span
+                                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                                    isReviewed
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                      : "bg-amber-50 text-amber-800 border-amber-200"
+                                  }`}
+                                >
+                                  {isReviewed ? "Reviewed" : "Pending"}
+                                </span>
+                              </div>
+
+                              {isReviewed && (
+                                <div className="bg-white border border-emerald-200/80 rounded-xl p-3.5 space-y-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-slate-900">
+                                      Teacher Review
+                                    </span>
+                                    {bandScore !== null && bandScore !== undefined && (
+                                      <span className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-lg">
+                                        Band Score: {bandScore}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {feedbackText && (
+                                    <div className="space-y-1">
+                                      <span className="text-[11px] font-semibold text-slate-500 block">
+                                        Teacher Feedback
+                                      </span>
+                                      <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                                        {feedbackText}
+                                      </p>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {sub.content && (
+                                <details className="group">
+                                  <summary className="text-xs font-medium text-indigo-600 hover:text-indigo-700 cursor-pointer select-none">
+                                    View submitted essay
+                                  </summary>
+                                  <div className="mt-2 bg-white border border-gray-200/80 rounded-lg p-3.5 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                                    {sub.content}
+                                  </div>
+                                </details>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -3611,7 +4380,21 @@ export default function IeltsPlatform() {
           </button>
         </div>
 
+        </div>
+        )}
+
       </main>
+
+      {/* ── AUTHENTICATION MODAL ── */}
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => {
+          setAuthModalOpen(false);
+          if (!authUser) {
+            setPendingTeacherPanel(false);
+          }
+        }}
+      />
     </div>
   );
 }
