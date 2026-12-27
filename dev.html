@@ -84,9 +84,14 @@
             useReducer 
           } = React;
           const __env = window.__VITE_ENV__ || {};
-          const isSupabaseConfigured = Boolean(__env.VITE_SUPABASE_URL && __env.VITE_SUPABASE_ANON_KEY && window.supabase && window.supabase.createClient);
+          const __clean = (v) => (typeof v === 'string' ? v.trim().replace(/^["']|["']$/g, '').trim() : '');
+          const __rawUrl = __clean(__env.VITE_SUPABASE_URL);
+          const __rawKey = __clean(__env.VITE_SUPABASE_ANON_KEY);
+          const __sbUrl = /^https?:\/\//i.test(__rawUrl) ? __rawUrl : 'https://qlzbxlpbtczxizuljzlj.supabase.co';
+          const __sbKey = __rawKey || 'sb_publishable_vFrwQaolOwxsi5RUAWq7Ew_BL4IiSKd';
+          const isSupabaseConfigured = Boolean(__sbUrl && __sbKey && window.supabase && window.supabase.createClient);
           const supabase = isSupabaseConfigured
-            ? window.supabase.createClient(__env.VITE_SUPABASE_URL, __env.VITE_SUPABASE_ANON_KEY)
+            ? window.supabase.createClient(__sbUrl, __sbKey)
             : null;
         `;
 
